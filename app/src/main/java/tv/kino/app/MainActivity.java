@@ -171,6 +171,23 @@ public final class MainActivity extends Activity {
                 !host.endsWith(".invalid") && !host.endsWith(".local");
     }
     public final class Controls {
+        @JavascriptInterface public void liftCatalog(int id,String type,int page,String query){
+            runOnUiThread(()->{
+                if(cinema!=null||isDestroyed())return;
+                cancelLoad();
+                Transport.Job http=job=new Transport.Job();
+                int token=generation;
+                download=streams.submit(()->{
+                    String result="null";
+                    try{result=Lift.catalog(http,type,page,query).toString();}
+                    catch(Exception | LinkageError error){
+                        android.util.Log.w("KinoTV","Lift catalog: "+error.getClass().getSimpleName());
+                    }
+                    String callback="liftResult("+id+","+result+")";
+                    runOnUiThread(()->{if(token==generation)send(callback);});
+                });
+            });
+        }
         @JavascriptInterface public void login(String host){
             runOnUiThread(()->{if(validHost(host))loginDialog(host,null);});
         }
@@ -301,6 +318,22 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void unprime(String url){
             runOnUiThread(()->{if(url.equals(focusedUrl))cancelPrime();});
+        }
+        @JavascriptInterface public void playWithBackup(String url,String name,String backup){
+            runOnUiThread(()->{
+                String host=Uri.parse(url).getHost();
+                if(cinema!=null||host==null||!sameSite(host,url))return;
+                playMovie(host,url,name);
+                if(cinema==null||!sameSite(Lift.HOST,backup)||!backup.matches("https://liftapp[.]ink/info/[0-9]+"))return;
+                Cinema owner=cinema;
+                owner.onStartupFailure=()->{
+                    if(cinema!=owner||isDestroyed())return;
+                    if(paused){owner.error("Не удалось запустить видео");return;}
+                    stopMovie(false);
+                    toast("Пробуем Lift");
+                    playMovie(Lift.HOST,backup,name);
+                };
+            });
         }
         @JavascriptInterface public void play(String host,String url,String name){
             runOnUiThread(()->playMovie(host,url,name));
@@ -482,11 +515,22 @@ public final class MainActivity extends Activity {
         refreshHost=null;
     }
     private Cinema newCinema(String host,String url,String name){
-        return new Cinema(this,engine,fast.tier,name,host+Uri.parse(url).getPath(),()->{
+        String path=Uri.parse(url).getPath();
+        String key=host+path;
+        // Reuse the original preference key after a mirror change.
+        if(!Lift.HOST.equals(host)&&path!=null&&path.length()>1){
+            String alias="resume-path:"+path;
+            android.content.SharedPreferences history=getSharedPreferences("history",0);
+            key=history.getString(alias,key);
+            if(!history.contains(alias))history.edit().putString(alias,key).apply();
+        }
+        return new Cinema(this,engine,fast.tier,name,key,()->{
             stopMovie();playMovie(host,url,name);
         },this::stopMovie,()->{
             loginDialog(host,()->{stopMovie(false);playMovie(host,url,name);});
         },(episode,finished)->send("watched("+JSONObject.quote(url)+","+JSONObject.quote(episode)+","+finished+")"),
+            percent->send("progressFor("+JSONObject.quote(url)+","+percent+")"),
+            ()->{stopMovie();send("chooseSource("+JSONObject.quote(url)+")");},
             ()->firstFrame=Math.max(1,SystemClock.elapsedRealtime()-videoStart));
     }
     private void warmConnection(){
@@ -603,6 +647,13 @@ public final class MainActivity extends Activity {
         pendingUrl=url;
         int token=generation;
         Transport.Job task=job=new Transport.Job();
+        if(Lift.HOST.equals(host)){
+            download=streams.submit(()->{
+                Playlist data=Lift.prepare(url,task);
+                runOnUiThread(()->resolved(token,data));
+            });
+            return;
+        }
         if("lordfilm.md".equals(MirrorDiscovery.family(host))){
             download=streams.submit(()->{
                 Playlist list=fast.prepare(url,task);

@@ -4,7 +4,7 @@ const script=name=>fs.readFileSync(__dirname+'/../app/src/main/assets/'+name+'.j
 const calls=[],timers=new Map();
 let next=0;
 const tv={
-  read:()=>null,
+  read:()=>null,postHost:()=>'',catalog(){},
   prime:(...args)=>calls.push(['prepare',...args]),
   unprime:url=>calls.push(['cancel',url]),
   play:(host,url)=>calls.push(['play',url]),

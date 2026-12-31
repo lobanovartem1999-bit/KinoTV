@@ -8,7 +8,7 @@ function rows(name,age=0){
 }
 function context(age=3600000,brand='LordFilm'){
   const saved=[],refresh=[],network=[],canceled=[];
-  const tv={read:()=>null,store(){},discover:()=>0,catalog:(...a)=>network.push(a),
+  const tv={postHost:()=>'',read:()=>null,store(){},discover:()=>0,catalog:(...a)=>network.push(a),
     refreshHome:(h,id)=>refresh.push(id),storePage:(url,json)=>saved.push(JSON.parse(json)),
     stopRefreshHome:id=>canceled.push(id)};
   const el={focus(){},contains(){return false},appendChild(){},querySelector(){return this}};
@@ -18,7 +18,6 @@ function context(age=3600000,brand='LordFilm'){
   const run=s=>vm.runInContext(s,env);
   run(src('mirrors')+'\n'+src('app'));
   run("showCatalog=()=>{screen='catalog'}");
-  env.begin(0);
   env.result({...rows('old',age),brand},network[0][3]);
   return {env,saved,refresh,network,canceled,run};
 }

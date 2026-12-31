@@ -20,7 +20,9 @@ final class Cinema extends FrameLayout implements Player.Listener {
     private final Activity ctx;
     private final String title,key;
     private final SharedPreferences history;
-    private final Runnable retry,exit,alternatives;
+    interface Progress { void update(int percent); }
+    private final Progress progress;
+    private final Runnable retry,exit,alternatives,sourceMenu;
     private LinearLayout bar;
     private final LinearLayout row;
     private final TextView message,label,clock,hint;
@@ -107,7 +109,12 @@ final class Cinema extends FrameLayout implements Player.Listener {
             if(closed)return;
             if(player!=null && bar.getVisibility()==VISIBLE){
                 long pos=player.getCurrentPosition(),dur=player.getDuration();
-                clock.setText(time(pos)+"   /   "+time(dur));
+                String finish="";
+                if(dur>pos && player.isPlaying()){
+                    long remaining=(long)((dur-pos)/player.getPlaybackParameters().speed);
+                    finish="   ·   до "+android.text.format.DateFormat.format("HH:mm",System.currentTimeMillis()+remaining);
+                }
+                clock.setText(time(pos)+" / "+time(dur)+finish);
                 if(!scrubbing)seek.setProgress(dur>0?(int)(10000*pos/dur):0);
             }
             if(player!=null && player.isPlaying()){
@@ -163,8 +170,9 @@ final class Cinema extends FrameLayout implements Player.Listener {
         t.setSingleLine();t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return t;
     }
-    Cinema(Activity a,PlaybackEngine engine,DeviceTier tier,String name,String id,Runnable retry,Runnable exit,Runnable alternatives,java.util.function.BiConsumer<String,Boolean> started,Runnable frame){
-        super(a);firstFrame=frame;this.started=started;ctx=a;title=name;key=id;this.retry=retry;this.exit=exit;
+    Cinema(Activity a,PlaybackEngine engine,DeviceTier tier,String name,String id,Runnable retry,Runnable exit,Runnable alternatives,java.util.function.BiConsumer<String,Boolean> started,Progress progress,Runnable sourceMenu,Runnable frame){
+        super(a);this.progress=progress;this.sourceMenu=sourceMenu;
+        firstFrame=frame;this.started=started;ctx=a;title=name;key=id;this.retry=retry;this.exit=exit;
         this.alternatives=alternatives;
         this.engine=engine;this.tier=tier;
         history=a.getSharedPreferences("history",0);
@@ -274,6 +282,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
         if(!active||player==null||!ready||failed)return;
         lastSave=SystemClock.elapsedRealtime();
         long pos=player.getCurrentPosition(),dur=player.getDuration();
+        if(dur>0)progress.update((int)Math.min(100,Math.max(pos>5000?1:0,100*pos/dur)));
         history.edit().putString(key,episodeId(index)).putLong(episodeId(index),
             pos>5000 && dur-pos>10000 ? pos:0).apply();
     }
@@ -322,7 +331,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
         actions.clear();captions.clear();
         if(failed){
             if(requiresLogin)action("Войти",alternatives);
-            action("Повторить",retry);action("К каталогу",exit);
+            action("Повторить",retry);action("Источники",sourceMenu);action("К каталогу",exit);
         }else if(player!=null){
             action(player.getPlayWhenReady()?"Пауза":"Смотреть",this::toggle);
             if(!list.items.get(index).episode.isEmpty()){
@@ -416,7 +425,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
     private void options(){
         String timer=sleepAt>0?" · "+Math.max(1,(sleepAt-SystemClock.elapsedRealtime()+59999)/60000)+" мин":"";
         choose("Параметры",Arrays.asList("Скорость","Перемотка","Масштаб","Таймер сна"+timer,"Субтитры","Размер субтитров","Цвет субтитров",
-            history.getBoolean("done:"+episodeId(index),false)?"Снять отметку просмотра":"Отметить просмотренным"),-1,k->{
+            history.getBoolean("done:"+episodeId(index),false)?"Снять отметку просмотра":"Отметить просмотренным","Источники"),-1,k->{
             switch(k){
                 case 0 -> {
                     List<Float> speeds=Arrays.asList(.5f,.75f,1f,1.25f,1.5f,1.75f,2f);
@@ -442,6 +451,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
                     history.edit().putInt("size",i).apply();applySubtitles();});
                 case 6 -> choose("Цвет",Arrays.asList("Белый","Жёлтый"),history.getInt("color",Color.WHITE)==Color.WHITE?0:1,i->{
                     history.edit().putInt("color",i==0?Color.WHITE:Color.YELLOW).apply();applySubtitles();});
+                case 8 -> sourceMenu.run();
                 case 7 -> {
                     String mark="done:"+episodeId(index);
                     boolean done=!history.getBoolean(mark,false);
@@ -517,7 +527,15 @@ final class Cinema extends FrameLayout implements Player.Listener {
         requiresLogin=true;
         error("Источник просит войти для просмотра этой карточки");
     }
+    Runnable onStartupFailure;
     void error(String reason){
+        if(active&&!closed&&!requiresLogin&&firstFrame!=null&&onStartupFailure!=null){
+            Runnable fallback=onStartupFailure;
+            onStartupFailure=null;
+            failed=true;
+            h.post(()->{if(!closed)fallback.run();});
+            return;
+        }
         if(closed)return;
         failed=true;menu=true;selected=0;
         if(popup!=null)popup.dismiss();

@@ -22,6 +22,7 @@ final class CatalogHtml {
     }
     static final class Card {
         final String name,url,info,image;
+        String description,genre,rating;
         Card(String n,String u,String i,String img){name=n;url=u;info=i;image=img;}
     }
     final List<Card> cards=new ArrayList<>();
@@ -65,7 +66,12 @@ final class CatalogHtml {
                 if(v.startsWith("https://")&&v.length()<2048){image=v;break;}
             }
             seen.add(link);
-            data.cards.add(new Card(name.substring(0,Math.min(name.length(),160)),link,info,image));
+            Card card=new Card(name.substring(0,Math.min(name.length(),160)),link,info,image);
+            String summary=text(block.selectFirst(".th-desc,.poster__desc,.short-text,.description"));
+            card.description=summary.substring(0,Math.min(600,summary.length()));
+            card.genre=text(block.selectFirst(".genre,.genres,.poster__genre"));
+            card.rating=text(block.selectFirst(".rating-kp,.kp,.poster__rating-kp"));
+            data.cards.add(card);
             if(data.cards.size()>=(query?40:100))break;
         }
         if(query){

@@ -96,3 +96,42 @@ footer{bottom:4.7vh}
 .poster .source-tag{color:var(--amber)}
 @media(max-aspect-ratio:3/2){.source{height:26vh}.source strong{font-size:2.5vw}}
 @media(min-aspect-ratio:2/1){.strip-heading{margin-top:3vh}.source{height:31vh}footer{bottom:3vh}}
+
+.shelves h3{margin:2vh 0 0;font-size:1.75vw;color:#e3e5ee}
+.rail{display:flex;position:relative;overflow-x:auto;gap:1.8vw;padding:1.2vw .65vw 2vw;scrollbar-width:none}
+.rail::-webkit-scrollbar{display:none}
+.rail .poster{flex:0 0 15.15vw}
+.rail .art{height:20.8vw}
+.rail .poster:focus .art{box-shadow:0 0 0 .28vw var(--amber)}
+header{height:13vh}
+#panel{height:87vh}
+#panel nav{margin-bottom:2vh}
+#panel h2{margin:1vh 0;font-size:2.1vw}
+
+.detail{display:flex;gap:4vw;align-items:flex-start;padding:3vh 0}
+.detail img{width:22vw;max-height:68vh;object-fit:cover;border-radius:1vw}
+.detail>div{min-width:0}
+.detail p{font-size:1.55vw;line-height:1.5;color:#d4d7e1;overflow-wrap:anywhere}
+.detail small{color:var(--amber)}
+.detail button:first-child:focus{background:var(--amber)}
+
+.art .progress{position:absolute;left:0;bottom:0;height:.42vw;background:var(--amber)}
+
+.grid .poster:focus .art{box-shadow:0 0 0 .25vw var(--amber)}
+.light:before{display:none}
+.light .art{background:#242833}
+@media(pointer:coarse){
+  #panel button:not(.poster),header button{min-height:44px}
+  .rail{scroll-snap-type:x proximity}
+  .rail .poster{scroll-snap-align:start}
+}
+@media(max-height:500px){
+  header{height:16vh;gap:1vw}
+  #panel{height:84vh}
+  #panel nav button,#panel button:not(.poster),#library{font-size:max(14px,1.65vw)}
+  .detail p,.poster small{font-size:max(13px,1.45vw)}
+  .title{font-size:max(14px,1.6vw)}
+  .rail .poster{flex-basis:19.6vw}
+  .rail .art{height:25vw}
+  .round{min-width:44px}
+}

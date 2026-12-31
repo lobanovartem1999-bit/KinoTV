@@ -106,6 +106,7 @@ final class FastCatalog {
         JSONArray entries=new JSONArray();
         for(CatalogHtml.Card card:data.cards)
             entries.put(new JSONObject().put("name",card.name).put("url",card.url)
+                    .put("description",card.description).put("genre",card.genre).put("rating",card.rating)
                     .put("info",card.info).put("image",card.image));
         return new JSONObject().put("entries",entries).put("brand",data.title)
                 .put("films",data.films).put("series",data.series).put("canonical",data.canonical)

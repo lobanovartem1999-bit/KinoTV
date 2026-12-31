@@ -34,7 +34,10 @@
     const bg=(img.style.backgroundImage||'').match(/url\(["']?([^"')]+)/);
     const responsive=img.closest('picture')?.querySelector('source[type="image/webp"][srcset]')?.srcset||img.srcset||'';
     const image=link(img.dataset.src || img.dataset.original || img.dataset.lazySrc || img.dataset.poster || img.getAttribute('src') || responsive.trim().split(/[\s,]/)[0] || (bg && bg[1]),true);
-    entries.push({name,info,url,image});seen.add(url);
+    entries.push({name,info,url,image,
+      genre:title(parent.querySelector('.genre,.genres,.poster__genre')),
+      rating:title(parent.querySelector('.rating-kp,.kp,.poster__rating-kp')),
+      description:title(parent.querySelector('.th-desc,.poster__desc,.short-text,.description')).slice(0,600)});seen.add(url);
   }
   // On TV the deferred lists can all start below the fold. Bring the first
   // placeholder into view once so the site's own visibility handler runs.

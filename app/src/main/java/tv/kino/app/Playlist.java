@@ -67,7 +67,10 @@ final class Playlist {
         return new JSONTokener(src.substring(m.end())).nextValue();
     }
     static Playlist parse(String html)throws JSONException{
-        Playlist result=new Playlist(ORIGIN);
+        return parse(html,ORIGIN);
+    }
+    static Playlist parse(String html,String origin)throws JSONException{
+        Playlist result=new Playlist(origin);
         int start=html.lastIndexOf("makePlayer({");
         if(start<0)return result;
         String config=html.substring(start);

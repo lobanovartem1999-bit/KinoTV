@@ -29,7 +29,8 @@ final class PlaybackEngine {
         if(player!=null && (buffer.tier!=tier || !referer.equals(origin)))trim();
         if(player==null){
             origin=referer;
-            OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(Transport.VIDEO)
+            OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(Transport.VIDEO.newBuilder()
+                .addInterceptor(new SegmentGuard(Transport.VIDEO)).build())
                 .setDefaultRequestProperties(Collections.singletonMap("Referer",origin));
             buffer=new TvBuffer(app,tier);
             player=new ExoPlayer.Builder(app).setLoadControl(buffer)

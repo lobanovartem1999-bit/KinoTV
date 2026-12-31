@@ -64,6 +64,6 @@ function cached(url){
 }
 function remember(url,data){
   if(!data.entries.length)return;
-  listings=[{url,data,time:data.cachedAt||Date.now()},...listings.filter(x=>x.url!==url)].slice(0,8);
+  listings=[{url,data,time:data.cachedAt||Date.now()},...listings.filter(x=>x.url!==url)].slice(0,typeof light!=='undefined'&&light?3:8);
 }
 function clearCatalogs(){listings=[]}
