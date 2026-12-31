@@ -1,0 +1,7 @@
+{
+  "versionCode": 9,
+  "versionName": "0.9.0",
+  "apk": "https://example.org/KinoTV-0.9.0.apk",
+  "sha256": "bd2fd90e226a93280d13c804dbe02fc29c2623b2f920fca5a2b4994d0520ce5c",
+  "changes": "Общий поиск, Filmix и Zetflix, свои карточки и улучшенная загрузка HDRezka. Убрана вкладка «Голос»."
+}

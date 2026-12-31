@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https:; form-action 'none'; base-uri 'none'">
+<title>КиноТВ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 42 42" aria-hidden="true"><path fill="#ffb965" d="M5 8Q5 1 11 4L37 18Q42 21 37 24L11 38Q5 41 5 34Z"/><path fill="#fa813e" d="M5 8Q5 1 11 4L37 18Q42 21 37 24L30 28Z"/></svg>КиноТВ</div>
+<span id="domain"></span>
+<button id="library">Моя коллекция</button>
+<time></time>
+<button id="settings" aria-label="Настройки" class="round">
+<svg viewBox="0 0 24 24"><path d="M9.5 2h5l.65 2.45 1.8 1.06 2.52-.65 2.5 4.28-1.85 1.88v2.05l1.85 1.82-2.5 4.3-2.52-.66-1.8 1.03L14.5 22h-5l-.65-2.44-1.8-1.03-2.52.66-2.5-4.3 1.85-1.82v-2.05L2.03 9.14l2.5-4.28 2.52.65 1.8-1.06Z"/><circle cx="12" cy="12" r="3.6"/></svg>
+</button>
+</header>
+<main id="panel"></main>
+
+<script src="mirrors.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
