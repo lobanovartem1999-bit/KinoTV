@@ -535,11 +535,14 @@ function showCatalog(index=0){
   appendCards(0,index);
 }
 const shelves={recent:'Продолжить',favorites:'Избранное',history:'История'};
+function shelfEntries(id){
+  return readLocal(['favorites','children'].includes(id)?id:'recent',[]).filter(x=>id!=='recent'||!x.finished);
+}
 function library(id,index=0){
   if(kids)id='children';
   if(catalog?.entries&&!catalog.library)returnGrid={catalog,activeHost,previous,index:lastFocus?.slotIndex||0};
   previous=null;activeHost='';
-  const entries=readLocal(['favorites','children'].includes(id)?id:'recent',[]).filter(x=>id!=='recent'||!x.finished);
+  const entries=shelfEntries(id);
   catalog={library:id,label:shelves[id]||'Для детей',entries,next:''};
   showCatalog(index);
 }
@@ -651,24 +654,36 @@ function details(index){
 function filters(){
   page('filters');el('h1','Фильтры по загруженным карточкам');
   focus(btn('Все',back));
-  const select=(title,fn)=>{
-    const entries=catalog.entries.filter(fn);
+  const select=(title,entries)=>{
     btn(title+' · '+entries.length,()=>{
       catalog={filtered:true,from:catalog,label:title,entries};showCatalog();
     });
   };
   const rows=catalog.entries;
   const seen=new Set(readLocal('recent',[]).filter(x=>x.finished).map(identity));
-  select('Скрыть просмотренные',x=>!seen.has(identity(x)));
+  select('Скрыть просмотренные',rows.filter(x=>!seen.has(identity(x))));
   for(const [name,value] of [['Сначала новые',yearOf],['По рейтингу',ratingOf]]){
     btn(name,()=>{catalog={filtered:true,from:catalog,label:name,entries:rows.slice().sort((a,b)=>(+value(b)||0)-(+value(a)||0))};showCatalog()});
   }
-  if(rows.some(ratingOf))for(const limit of [7,8])select('КП от '+limit,x=>ratingOf(x)>=limit);
-  for(const year of [...new Set(rows.map(yearOf).filter(Boolean))].sort().reverse())
-    select(year,x=>yearOf(x)===year);
-  const genres=x=>(x.genre||'').toLowerCase().split(/[,/]/).map(g=>g.trim()).filter(Boolean);
-  for(const genre of [...new Set(rows.flatMap(genres))].sort())select(genre,x=>genres(x).includes(genre));
-  if(!rows.some(x=>yearOf(x)||ratingOf(x)||x.genre))el('p','Источник не указал год, жанр или рейтинг.');
+  const years=new Map(),genres=new Map(),rated=[[],[]];
+  const add=(groups,key,x)=>{
+    if(!key)return;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(x);
+  };
+  let hasRatings=false;
+  for(const x of rows){
+    add(years,yearOf(x),x);
+    for(const genre of new Set((x.genre||'').toLowerCase().split(/[,/]/).map(g=>g.trim())))add(genres,genre,x);
+    const rating=ratingOf(x);
+    if(rating)hasRatings=true;
+    if(rating>=7)rated[0].push(x);
+    if(rating>=8)rated[1].push(x);
+  }
+  if(hasRatings)rated.forEach((items,i)=>select('КП от '+(7+i),items));
+  for(const year of [...years.keys()].sort().reverse())select(year,years.get(year));
+  for(const genre of [...genres.keys()].sort())select(genre,genres.get(genre));
+  if(!years.size&&!genres.size&&!hasRatings)el('p','Источник не указал год, жанр или рейтинг.');
 }
 function progressState(item,progress){
   for(const candidate of [item,...(item.alternatives||[])]){
@@ -687,7 +702,7 @@ function appendCards(start,index=start){
   catalog.entries.slice(start).forEach((item,offset)=>{
     const n=btn('',()=>{
       if(playing)return;
-      if(!catalog.library&&readLocal('quick',false))return playItem(item);
+      if(!catalog.library&&!catalog.localSearch&&readLocal('quick',false))return playItem(item);
       details(n.slotIndex);
     },frag,'poster');
     n.slotIndex=start+offset;
@@ -784,9 +799,11 @@ function search(query,all=false){
   if(!query)return;
   if(combined){combined=null;tv.stopFind();tv.closeSite()}
   persist('queries',[query,...readLocal('queries',[]).filter(x=>x!==query)].slice(0,12));
-  if(catalog?.library){
-    const entries=readLocal(catalog.library==='favorites'?'favorites':'recent',[]).filter(x=>x.name.toLowerCase().includes(query.toLowerCase()));
-    catalog={filtered:true,from:catalog,label:query,entries};return showCatalog();
+  const origin=catalog?.localSearch?catalog.from:catalog;
+  if(origin?.library){
+    const term=query.toLowerCase();
+    const entries=shelfEntries(origin.library).filter(x=>x.name.toLowerCase().includes(term));
+    catalog={filtered:true,localSearch:true,from:origin,label:query,entries};return showCatalog();
   }
   if(all&&screen==='catalog'){
     const job=combined={from:catalog,index:lastFocus?.slotIndex||0,query,lord:++request,lift:++request,rows:{}};
@@ -913,19 +930,19 @@ function queries(){
 const rowsAvailable=['Продолжить','Новые серии','Сейчас в каталоге','Избранное'];
 function layoutOrder(){
   const order=readLocal('layout',[]);
-  return order.length?order:rowsAvailable;
+  return order[0]==='@none'?[]:order.length?order:rowsAvailable;
 }
 function layoutMenu(){
   page('layout');el('h1','Ряды главной');
   const order=layoutOrder();
-  const saveOrder=a=>{persist('layout',a);layoutMenu()};
+  const saveOrder=a=>{persist('layout',a.length?a:['@none']);layoutMenu()};
   for(const name of [...order,...rowsAvailable.filter(n=>!order.includes(n))]){
     const rest=order.filter(x=>x!==name);
     const row=el('div','',panel,'row');
     btn(name+' · '+(order.includes(name)?'Скрыть':'Показать'),()=>saveOrder(order.includes(name)?rest:[...order,name]),row);
     btn('Наверх',()=>saveOrder([name,...rest]),row);
   }
-  btn('Сбросить',()=>saveOrder([]));focus(panel.querySelector('button'));
+  btn('Сбросить',()=>saveOrder(rowsAvailable));focus(panel.querySelector('button'));
 }
 function trackedShows(){
   const watched=readLocal('recent',[]).filter(x=>x.episode);
@@ -936,25 +953,56 @@ function episodeNumber(label){
   const pair=/^С(\d+) · Э(\d+)$/.exec(label);
   return pair?Number(pair[1])*100000+Number(pair[2]):-1;
 }
-function newEpisodes(){
-  const updates=readLocal('episodes',{});
-  return trackedShows().filter(x=>{
+function newEpisodes(rows=trackedShows(),updates=readLocal('episodes',{})){
+  return rows.filter(x=>{
     const row=updates[x.url];
-    return row&&episodeNumber(row.last)>episodeNumber(x.episode||row.first)&&episodeNumber(x.episode||row.first)>=0;
+    if(!row)return false;
+    const watched=episodeNumber(x.episode),base=watched>=0?watched:episodeNumber(row.first);
+    return base>=0&&episodeNumber(row.last)>base;
   }).map(x=>({...x,info:'Доступна '+updates[x.url].last}));
 }
 function checkEpisodes(force=false){
   if(!tv?.episodes||kids)return;
-  const rows=trackedShows().slice(0,12);
+  const tracked=trackedShows();
+  const rows=force?tracked:tracked.slice(0,12);
   if(!rows.length){if(force)tv.notice('Нет сериалов в истории или избранном');return}
   tv.episodes(JSON.stringify(rows.map(x=>x.url)),force);
 }
 function episodeResults(data,force){
   const updates=readLocal('episodes',{});
-  for(const [url,last] of Object.entries(data))updates[url]={first:updates[url]?.first||last,last};
-  persist('episodes',updates);
-  if(force)tv.notice('Проверено сериалов · '+Object.keys(data).length+'   Новые серии · '+newEpisodes().length);
-  if(!playing&&screen==='catalog'&&catalog.dashboard)showCatalog(lastFocus?.slotIndex||0);
+  const rows=trackedShows(),tracked=new Set(rows.map(x=>x.url));
+  const visible=!playing&&screen==='catalog'&&catalog.dashboard&&layoutOrder().includes('Новые серии');
+  const signature=()=>JSON.stringify(newEpisodes(rows,updates).slice(0,light?6:12).map(x=>[x.url,x.info]));
+  const before=visible&&signature();
+  let changed=false;
+  for(const url of Object.keys(updates))if(!tracked.has(url)){delete updates[url];changed=true}
+  for(const [url,last] of Object.entries(data)){
+    if(!tracked.has(url)||episodeNumber(last)<0)continue;
+    const old=updates[url];
+    const first=episodeNumber(old?.first)>=0?old.first:last;
+    if(old?.first!==first||old.last!==last){updates[url]={first,last};changed=true}
+  }
+  if(changed&&!persist('episodes',updates))return;
+  if(force)tv.notice('Получены серии · '+Object.keys(data).length+' из '+tracked.size+'   Новые серии · '+newEpisodes(rows,updates).length);
+  if(visible&&changed&&before!==signature())showCatalog(lastFocus?.slotIndex||0);
+}
+const backupKeys=['recent','favorites','quick','queries','layout','episodes'];
+const journalKey=storageKey('recent')+':restore';
+function rollbackLibrary(values){
+  backupKeys.forEach((name,i)=>{
+    const key=storageKey(name);
+    if(values[i]==null)localStorage.removeItem(key);else localStorage.setItem(key,values[i]);
+  });
+}
+function recoverLibrary(){
+  const raw=localStorage.getItem(journalKey);
+  if(!raw)return;
+  const {token,values}=JSON.parse(raw);
+  if(tv.lastRestore()!==token)rollbackLibrary(values);
+  localStorage.removeItem(journalKey);
+}
+if(!kids&&tv?.lastRestore){
+  try{recoverLibrary()}catch(e){tv.notice('Не удалось завершить восстановление')}
 }
 if(kids){
   $('#lift').hidden=true;$('#lift').onclick=null;
@@ -965,32 +1013,49 @@ if(tv?.episodes&&!kids){
   const refresh=()=>{if(!playing&&!document.hidden)checkEpisodes()};
   setTimeout(refresh,15000);setInterval(refresh,6*3600000);
 }
-function restoreBackup(raw){
+function restoreBackup(raw,token){
   if(kids)return false;
-  const before=new Map();
+  let values;
   try{
     const data=JSON.parse(raw);
-    const safe=item=>{
+    const trusted=new Set([...hosts[0],mirrors[0].last,tv?.postHost?.()].filter(Boolean));
+    const replacement=mirrors[0].last||tv?.postHost?.()||defaults[0][0];
+    const safe=(item,nested=false)=>{
       if(!item||typeof item.name!=='string'||!item.name.trim()||typeof item.url!=='string')return false;
+      if(['info','genre','image','episode','provider'].some(k=>item[k]!=null&&typeof item[k]!=='string'))return false;
+      if(['year','rating'].some(k=>item[k]!=null&&!['string','number'].includes(typeof item[k])))return false;
+      if(item.finished!=null&&typeof item.finished!=='boolean'||item.percent!=null&&
+         (!Number.isFinite(item.percent)||item.percent<0||item.percent>100))return false;
+      if(item.alternatives!=null&&(nested||!Array.isArray(item.alternatives)||!item.alternatives.every(x=>safe(x,true))))return false;
       const u=new URL(item.url);
-      return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&
-        (u.hostname===liftHost||belongs(0,u.hostname)||hosts[0].includes(u.hostname)||u.hostname===mirrors[0].last||u.hostname===tv?.postHost?.());
+      if(!item.url.startsWith('https://')||u.username||u.password||u.port)return false;
+      if(u.hostname===liftHost||belongs(0,u.hostname)||trusted.has(u.hostname))return true;
+      // Preserve the path, never contact an unknown host supplied by a backup.
+      if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.])?lordfilm[0-9]*[.][a-z]{2,20}$/.test(u.hostname))return false;
+      u.hostname=replacement;
+      item.url=u.href;
+      return true;
     };
     for(const key of ['recent','favorites']){
-      if(!Array.isArray(data[key])||!data[key].every(x=>safe(x)&&(!x.alternatives||
-        Array.isArray(x.alternatives)&&x.alternatives.every(safe))))return false;
+      if(!Array.isArray(data[key])||!data[key].every(x=>safe(x)))return false;
     }
-    if(!Array.isArray(data.queries)||!data.queries.every(x=>typeof x==='string')||
-       !Array.isArray(data.layout)||!data.layout.every(x=>rowsAvailable.includes(x))||
+    if(!Array.isArray(data.queries)||data.queries.length>12||
+       !data.queries.every(x=>typeof x==='string'&&x.trim()&&x.length<=100)||
+       !Array.isArray(data.layout)||new Set(data.layout).size!==data.layout.length||
+       !(data.layout.length===1&&data.layout[0]==='@none'||data.layout.every(x=>rowsAvailable.includes(x)))||
        typeof data.quick!=='boolean')return false;
-    for(const k of ['recent','favorites','quick','queries','layout','episodes']){
-      const key=storageKey(k);
-      before.set(key,localStorage.getItem(key));
-      localStorage.setItem(key,JSON.stringify(k==='episodes'?{}:data[k]));
-    }
-    return true;
+    values=backupKeys.map(k=>localStorage.getItem(storageKey(k)));
+    // Keep an undo record until Android has committed the matching player state.
+    if(token)localStorage.setItem(journalKey,JSON.stringify({token,values}));
+    for(const k of backupKeys)localStorage.setItem(storageKey(k),JSON.stringify(k==='episodes'?{}:data[k]));
+    if(token&&!tv.finishRestore(token))throw Error('player');
   }catch(e){
-    for(const [k,v] of before)try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(ignore){}
+    try{
+      if(values)rollbackLibrary(values);
+      if(token)localStorage.removeItem(journalKey);
+    }catch(ignore){} // Recover from the journal on the next launch.
     return false;
   }
+  if(token)try{localStorage.removeItem(journalKey)}catch(ignore){}
+  return true;
 }

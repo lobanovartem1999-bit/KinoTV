@@ -52,7 +52,9 @@ final class Profiles {
         if(prefs.contains("pin"))select(-1);else pin(true);
     }
     private void note(String s){Toast.makeText(a,s,Toast.LENGTH_LONG).show();}
+    private boolean verifying;
     private void pin(boolean setup){
+        if(verifying)return;
         if(System.currentTimeMillis()<prefs.getLong("wait",0)){note("Повторите через минуту");return;}
         EditText field=new EditText(a);
         field.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
@@ -61,22 +63,33 @@ final class Profiles {
           .setMessage("От 4 до 6 цифр").setView(field).setPositiveButton("OK",(d,i)->{
             String value=field.getText().toString();
             if(!value.matches("[0-9]{4,6}")){note("Нужно 4–6 цифр");return;}
-            try{
-                byte[] salt=new byte[16];
-                if(setup)new java.security.SecureRandom().nextBytes(salt);
-                else salt=Base64.getDecoder().decode(prefs.getString("salt",""));
-                byte[] hash=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                    .generateSecret(new PBEKeySpec(value.toCharArray(),salt,120000,256)).getEncoded();
+            if(verifying)return;
+            verifying=true;
+            new Thread(()->verify(setup,value),"Kino-PIN").start();
+          }).setNegativeButton("Отмена",null).show();
+    }
+    private void verify(boolean setup,String value){
+        try{
+            byte[] salt=setup?new byte[16]:Base64.getDecoder().decode(prefs.getString("salt",""));
+            if(setup)new java.security.SecureRandom().nextBytes(salt);
+            byte[] hash=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(new PBEKeySpec(value.toCharArray(),salt,120000,256)).getEncoded();
+            boolean matches=setup||java.security.MessageDigest.isEqual(hash,Base64.getDecoder().decode(prefs.getString("pin","")));
+            a.runOnUiThread(()->{
+                verifying=false;
+                if(a.isFinishing()||a.isDestroyed()||prefs.getInt("current",0)!=id)return;
                 if(setup)prefs.edit().putString("salt",Base64.getEncoder().encodeToString(salt))
                     .putString("pin",Base64.getEncoder().encodeToString(hash)).apply();
-                else if(!java.security.MessageDigest.isEqual(hash,Base64.getDecoder().decode(prefs.getString("pin","")))){
+                else if(!matches){
                     int n=prefs.getInt("tries",0)+1;
                     prefs.edit().putInt("tries",n%5).putLong("wait",n>=5?System.currentTimeMillis()+60000:0).apply();
                     note("Неверный PIN");return;
                 }
                 prefs.edit().remove("tries").apply();
                 select(setup?-1:prefs.getInt("adult",0));
-            }catch(Exception e){note("Ошибка проверки PIN");}
-          }).setNegativeButton("Отмена",null).show();
+            });
+        }catch(Exception e){
+            a.runOnUiThread(()->{verifying=false;if(!a.isDestroyed())note("Ошибка проверки PIN");});
+        }
     }
 }

@@ -79,7 +79,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
     private boolean stopAfterEpisode;
     private int unattended;
     private int countdown(){return history.getInt("countdown",10);}
-    private boolean autoNext(){return !cancelNext&&!stopAfterEpisode&&countdown()>0&&unattended<2;}
+    private boolean autoNext(){return PlaybackRules.autoNext(cancelNext,stopAfterEpisode,countdown(),unattended);}
     private long sleepAt;
     private final Runnable sleep=()->{sleepAt=0;pause();setKeepScreenOn(false);};
     @Override public void onRenderedFirstFrame(){
@@ -128,10 +128,8 @@ final class Cinema extends FrameLayout implements Player.Listener {
                 long left=end-player.getCurrentPosition();
                 Playlist.Item current=list.items.get(index);
                 long at=player.getCurrentPosition();
-                long target=current.introStart>=0 && at>=current.introStart && at<current.introEnd && current.introEnd<end
-                    ?current.introEnd:current.creditsStart>0 && at>=current.creditsStart && at<end-1000?end:-1;
-                long intro=history.getInt("intro:"+key,0)*1000L;
-                if(!current.episode.isEmpty()&&at<intro&&intro<end)target=intro;
+                long intro=current.episode.isEmpty()?0:history.getInt("intro:"+key,0)*1000L;
+                long target=PlaybackRules.skip(at,end,intro,current.introStart,current.introEnd,current.creditsStart);
                 if(target!=skipTo){
                     skipTo=target;
                     if(target>0)showBar();else if(bar.getVisibility()==VISIBLE)render();
@@ -329,8 +327,14 @@ final class Cinema extends FrameLayout implements Player.Listener {
         if(player.getPlaybackState()==Player.STATE_READY){ready=true;report(false);save();}
         showBar();
     }
+    private void restart(){
+        cancelNext=false;unattended=0;
+        String id=episodeId(index);
+        history.edit().remove("done:"+id).putString(key,id).putLong(id,0).apply();
+        player.seekTo(0);report(false);progress.update(0);player.play();menu=false;showBar();
+    }
     private void toggle(){
-        if(player.getPlaybackState()==Player.STATE_ENDED){cancelNext=false;report(false);player.seekTo(0);player.play();showBar();return;}
+        if(player.getPlaybackState()==Player.STATE_ENDED){restart();return;}
         if(player.getPlayWhenReady() && player.getPlaybackState()!=Player.STATE_ENDED)player.pause();else player.play();
         showBar();
     }
@@ -468,10 +472,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
                         history.edit().putInt("countdown",new int[]{0,5,10,20}[i]).apply();
                         cancelNext=false;if(i==0)cancelPrefetch();
                     });
-                case 10 -> {
-                    history.edit().remove("done:"+episodeId(index)).putLong(episodeId(index),0).apply();
-                    player.seekTo(0);report(false);player.play();menu=false;showBar();
-                }
+                case 10 -> restart();
                 case 11 -> choose("Заставка с начала серии",Arrays.asList("По данным источника","30 секунд","60 секунд","90 секунд","120 секунд"),
                     Arrays.asList(0,30,60,90,120).indexOf(history.getInt("intro:"+key,0)),
                     i->history.edit().putInt("intro:"+key,new int[]{0,30,60,90,120}[i]).apply());

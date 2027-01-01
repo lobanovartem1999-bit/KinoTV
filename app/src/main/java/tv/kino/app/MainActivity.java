@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
     }
     private final LinkedHashMap<String,CachedStream> recent=new LinkedHashMap<>();
     private final Runnable expireStreams=this::trimStreams;
-    private boolean paused;
+    private volatile boolean paused;
     private final ExecutorService disk=Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private String extract;
@@ -205,30 +205,58 @@ public final class MainActivity extends Activity {
                 catch(android.content.ActivityNotFoundException e){toast("Распознавание речи недоступно");prompt(-2);}
             });
         }
+        @JavascriptInterface public String lastRestore(){
+            return getSharedPreferences(Profiles.history(MainActivity.this),0).getString(PlayerBackup.TRANSACTION,"");
+        }
+        // Called on the WebView bridge thread only during a confirmed restore.
+        @JavascriptInterface public boolean finishRestore(String token){
+            Map<String,Object> next=restoring;
+            restoring=null;
+            if(people.id<0||next==null||!token.equals(next.get(PlayerBackup.TRANSACTION)))return false;
+            SharedPreferences history=getSharedPreferences(Profiles.history(MainActivity.this),0);
+            Map<String,?> before=history.getAll();
+            if(PlayerBackup.replace(history,next))return true;
+            PlayerBackup.replace(history,before);
+            return false;
+        }
         @JavascriptInterface public void exportProfile(String data){runOnUiThread(()->fileDialog(data));}
         @JavascriptInterface public void importProfile(){runOnUiThread(()->fileDialog(null));}
         @JavascriptInterface public void episodes(String urls,boolean force){
             if(people.id<0)return;
             String stamp="checked"+people.id;
             if(!force&&(network.isActiveNetworkMetered()||System.currentTimeMillis()-prefs.getLong(stamp,0)<21600000))return;
-            if(!checking.compareAndSet(false,true))return;
-            resolver.execute(()->{
+            if(!checking.compareAndSet(false,true)){
+                if(force)notice("Проверка уже идёт");
+                return;
+            }
+            Transport.Job request=new Transport.Job();
+            episodeJob=request;
+            scans.execute(()->{
                 JSONObject results=new JSONObject();
+                boolean completed=false;
                 try{
                     JSONArray rows=new JSONArray(urls);
-                    for(int i=0;i<Math.min(rows.length(),12)&&!Thread.currentThread().isInterrupted();i++){
+                    int limit=force?rows.length():Math.min(rows.length(),12);
+                    for(int i=0;i<limit;i++){
+                        if(episodeJob!=request||playing||paused||!force&&network.isActiveNetworkMetered())return;
                         String url=rows.getString(i),host=Uri.parse(url).getHost();
                         if(!url.startsWith("https://")||host==null)continue;
-                        Transport.Job request=new Transport.Job();
-                        Playlist p=Lift.HOST.equals(host)?Lift.prepare(url,request):
-                          MirrorDiscovery.lordHost(host)?fast.prepare(url,request):null;
-                        if(p==null||p.items.isEmpty())continue;
-                        Playlist.Item last=p.items.get(p.items.size()-1);
-                        if(!last.episode.isEmpty())results.put(url,"С"+last.season+" · Э"+last.episode);
+                        try{
+                            Playlist p=Lift.HOST.equals(host)?Lift.prepare(url,request):
+                                MirrorDiscovery.lordHost(host)?fast.prepare(url,request):null;
+                            String last=p==null?null:PlaybackRules.latest(p);
+                            if(last!=null)results.put(url,last);
+                        }catch(RuntimeException ignored){ /* Skip a malformed playlist. */ }
+                        if(force&&(i+1)%12==0&&i+1<limit)notice("Проверено "+(i+1)+" из "+limit);
                     }
-                    if(results.length()>0)prefs.edit().putLong(stamp,System.currentTimeMillis()).apply();
-                }catch(Exception ignored){}finally{checking.set(false);}
-                runOnUiThread(()->send("episodeResults("+results+","+force+")"));
+                    completed=episodeJob==request;
+                    if(completed&&results.length()>0)prefs.edit().putLong(stamp,System.currentTimeMillis()).apply();
+                }catch(JSONException ignored){}finally{
+                    episodeJob=null;
+                    checking.set(false);
+                    boolean notify=force&&completed;
+                    if(notify||results.length()>0)runOnUiThread(()->send("episodeResults("+results+","+notify+")"));
+                }
             });
         }
         @JavascriptInterface public void notice(String t){runOnUiThread(()->toast(t));}
@@ -510,6 +538,14 @@ public final class MainActivity extends Activity {
     }
     private Profiles people;
     private final java.util.concurrent.atomic.AtomicBoolean checking=new java.util.concurrent.atomic.AtomicBoolean();
+    private final ExecutorService scans=Executors.newSingleThreadExecutor();
+    private volatile Transport.Job episodeJob;
+    private void stopScan(){
+        Transport.Job request=episodeJob;
+        episodeJob=null;
+        if(request!=null)request.cancel();
+    }
+    private volatile Map<String,Object> restoring;
     private String pendingBackup;
     private void fileDialog(String data){
         if(people.id<0)return;
@@ -554,7 +590,9 @@ public final class MainActivity extends Activity {
         disk.execute(()->{
             try{
                 if(request==232){
-                    JSONObject root=new JSONObject(snapshot).put("version",1).put("player",new JSONObject(history.getAll()));
+                    JSONObject player=new JSONObject(history.getAll());
+                    player.remove(PlayerBackup.TRANSACTION);
+                    JSONObject root=new JSONObject(snapshot).put("version",1).put("player",player);
                     byte[] bytes=root.toString().getBytes(StandardCharsets.UTF_8);
                     if(bytes.length>4194304)throw new IOException();
                     if(uri==null){
@@ -571,29 +609,24 @@ public final class MainActivity extends Activity {
                     }
                     JSONObject root=new JSONObject(buf.toString("UTF-8"));
                     if(root.getInt("version")!=1)throw new IOException();
-                    JSONObject player=root.getJSONObject("player");
+                    Map<String,Object> player=PlayerBackup.parse(root.getJSONObject("player"));
+                    String token=UUID.randomUUID().toString();
+                    player.put(PlayerBackup.TRANSACTION,token);
                     root.remove("player");
                     runOnUiThread(()->{
                         if(isDestroyed())return;
                         new AlertDialog.Builder(this).setTitle("Заменить библиотеку и настройки профиля?")
                             .setMessage("Используйте только собственные копии КиноТВ.")
-                            .setNegativeButton("Отмена",null).setPositiveButton("Восстановить",(d,k)->
-                                ui.evaluateJavascript("restoreBackup("+JSONObject.quote(root.toString())+")",ok->{
+                            .setNegativeButton("Отмена",null).setPositiveButton("Восстановить",(d,k)->{
+                                stopScan();
+                                restoring=player;
+                                ui.evaluateJavascript("restoreBackup("+JSONObject.quote(root.toString())+","+JSONObject.quote(token)+")",ok->{
+                                    restoring=null;
                                     if(!"true".equals(ok)){toast("Некорректная копия или мало места");return;}
-                                    SharedPreferences.Editor edit=history.edit().clear();
-                                    for(Iterator<String> it=player.keys();it.hasNext();){
-                                        String key=it.next();Object v=player.opt(key);
-                                        if(key.equals("speed")){double speed=player.optDouble(key,1);edit.putFloat(key,speed>=0.5&&speed<=2?(float)speed:1);}
-                                        else if(key.equals("countdown")||key.startsWith("intro:")||key.equals("size")||key.equals("scale")||key.equals("seek")||key.equals("color")){
-                                            int x=player.optInt(key,0);
-                                            if(key.equals("size")&&(x<0||x>2)||key.equals("scale")&&(x<0||x>4))continue;
-                                            edit.putInt(key,x);
-                                        }else if(key.startsWith("done:"))edit.putBoolean(key,player.optBoolean(key));
-                                        else if(v instanceof String)edit.putString(key,(String)v);
-                                        else if(v instanceof Number)edit.putLong(key,player.optLong(key));
-                                    }
-                                    edit.apply();recreate();
-                                })).show();
+                                    prefs.edit().remove("checked"+people.id).apply();
+                                    recreate();
+                                });
+                            }).show();
                     });
                 }
             }catch(Exception e){runOnUiThread(()->toast("Не удалось прочитать или записать копию"));}
@@ -713,7 +746,7 @@ public final class MainActivity extends Activity {
         if(cinema!=null)return;
         if(!sameSite(host,url)){send("restore()");return;}
         videoStart=SystemClock.elapsedRealtime();firstFrame=0;streamMs=0;details="";
-        playing=true;fast.playback(true);stopRefresh();stopSearches();
+        playing=true;stopScan();fast.playback(true);stopRefresh();stopSearches();
         // Snapshot the TTL once. It may expire while the view is constructed.
         CachedStream entry=lookup(url);
         Playlist cached=entry==null?null:entry.data;
@@ -1103,7 +1136,7 @@ public final class MainActivity extends Activity {
         if(cinema==null)send("back()");else if(!cinema.back())stopMovie();
     }
     @Override protected void onPause(){
-        pressing=false;keys.removeCallbacks(hold);paused=true;stopWarmup();stopRefresh();cancelPrime();
+        pressing=false;keys.removeCallbacks(hold);paused=true;stopScan();stopWarmup();stopRefresh();cancelPrime();
         engine.trim();
         if(site!=null)site.onPause();
         if(listing!=null&&listing.view!=null)listing.view.onPause();
@@ -1128,7 +1161,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy(){
         if(accountDialog!=null)accountDialog.dismiss();
         if(watchingNetwork)network.unregisterNetworkCallback(connection);
-        keys.removeCallbacksAndMessages(null);updater.close();stopSearches();stopMovie();cancelLoad();disk.shutdown();streams.shutdownNow();resolver.shutdownNow();
+        keys.removeCallbacksAndMessages(null);updater.close();stopSearches();stopMovie();cancelLoad();stopScan();scans.shutdownNow();disk.shutdown();streams.shutdownNow();resolver.shutdownNow();
         stopWarmup();closeSite();engine.trim();
         root.removeView(ui);ui.removeJavascriptInterface("Kino");ui.destroy();
         super.onDestroy();

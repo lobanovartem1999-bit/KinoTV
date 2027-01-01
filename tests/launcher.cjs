@@ -6,7 +6,7 @@ module.exports=function launch(overrides={}){
  const element=()=>({focus(){},contains(){return false},appendChild(){},querySelector(){return null}});
  const tv={read:()=>null,postHost:()=>'',closeSite(){},catalog(){},find(){},stopFind(){},liftCatalog(){},notice:s=>notes.push(s)};
  const env=vm.createContext({window:{Kino:tv},document:{querySelector:element,createElement:element},
- localStorage:{getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)},URL,notes,setInterval(){},setTimeout:(fn,ms)=>timers.push({fn,ms}),timers});
+ localStorage:{getItem:k=>db.get(k),removeItem:k=>db.delete(k),setItem:(k,v)=>db.set(k,v)},URL,notes,setInterval(){},setTimeout:(fn,ms)=>timers.push({fn,ms}),timers});
  Object.assign(tv,overrides);
  const run=code=>vm.runInContext(code,env);
  run(src.replace('\nhome();',"\nshowCatalog=()=>{page('catalog')};home();"));
