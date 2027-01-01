@@ -61,6 +61,7 @@ function restore(){
     const pos=row.filter(x=>catalog.library!=='recent'||!x.finished).findIndex(x=>x.url===id);
     return library(catalog.library,Math.max(0,pos));
   }
+  if(screen==='catalog'&&lastPlayed)return showCatalog(lastFocus?.slotIndex||0);
   if(lastFocus && lastFocus.offsetWidth) focus(lastFocus) }
 function focus(n){
   if(!n)return;
@@ -146,13 +147,20 @@ function identity(item){
   const u=new URL(item.url);
   return u.hostname===liftHost?item.url:u.pathname+u.search;
 }
+let historyWarning=false;
+function persist(key,value){
+  if(putLocal(key,value))return true;
+  if(key!=='recent'||!historyWarning)tv?.notice?.('Не удалось сохранить изменения. Проверьте свободное место');
+  if(key==='recent')historyWarning=true;
+  return false;
+}
 function forget(item){
-  putLocal('recent',readLocal('recent',[]).filter(x=>identity(x)!==identity(item)));
+  persist('recent',readLocal('recent',[]).filter(x=>identity(x)!==identity(item)));
   library(catalog.library);
 }
 function settings(){
   if(combined){combined=null;tv.stopFind();tv.closeSite()}
-  if(liftPending){tv.closeSite();catalog=liftPending.from;liftPending=null;if(!catalog)activeHost=''}
+  if(liftPending){tv.closeSite();restoreLiftOrigin()}
   if(screen==='loading'){tv.closeSite();task=null;if(!catalog?.entries)catalog=null}
   page('settings');el('h1','Настройки');
   focus(btn('Лёгкий режим · '+(light?'Вкл':'Выкл'),()=>{
@@ -169,13 +177,19 @@ function settings(){
   if(tv?.logout)btn('Выйти из всех зеркал',()=>tv.logout());
   for(const host of hosts[0])btn(host,()=>begin(0,host));
   const quick=readLocal('quick',false);
-  btn('Сразу воспроизводить · '+(quick?'Да':'Нет'),()=>{putLocal('quick',!quick);settings()});
+  btn('Сразу воспроизводить · '+(quick?'Да':'Нет'),()=>{persist('quick',!quick);settings()});
   btn('К фильмам',home);
 }
 $('#settings').onclick=settings;
 let liftPending=null;
 const liftHost='liftapp.ink';
 if(tv?.liftCatalog)$('#lift').onclick=()=>combined?back():activeHost===liftHost?home():openLift();
+function restoreLiftOrigin(){
+  const origin=liftPending.origin;
+  ({catalog,activeHost,previous,returnGrid}=origin);
+  liftPending=null;
+  return origin.index;
+}
 function openLift(type='film',number=1,query=''){
   if(playing)return;
   tv.closeSite();
@@ -183,9 +197,9 @@ function openLift(type='film',number=1,query=''){
   const id=++request;
   const label=query?'Поиск · '+query:type==='serial'?'Сериалы':type==='home'?'Новинки':'Фильмы';
   const from=catalog?.lift?catalog:null;
-  if(!from){previous=null;returnGrid=null;catalog=null}
+  const origin=liftPending?.origin||{catalog,activeHost,previous,returnGrid,index:lastFocus?.slotIndex||0};
   activeHost=liftHost;
-  liftPending={id,type,number,query,label,from};
+  liftPending={id,type,number,query,label,from,origin};
   page('liftLoading');
   el('h1','Lift · '+label);
   focus(btn('Отмена',back));
@@ -208,10 +222,11 @@ function liftResult(id,data){
     return;
   }
   liftPending=null;
+  if(!from)returnGrid=null;
   if(number===1)previous=query?from:null;
   const entries=number>1?from.entries.slice():[];
-  const start=entries.length,seen=new Set(entries.map(x=>x.url));
-  for(const item of data.entries)if(!seen.has(item.url)){seen.add(item.url);entries.push(item)}
+  const start=entries.length;
+  appendUnique(entries,data.entries);
   catalog={lift:true,type,query,label,entries,next:entries.length>start?data.next:0};
   showCatalog(start);
 }
@@ -225,7 +240,8 @@ function matchesFor(query,data){
   const ranked=[];
   for(const item of data.entries){
     const title=normalize(item.name);
-    if(/[а-я]/.test(pattern)&&!words.every(w=>title.includes(w)))continue;
+    const year=yearOf(item);
+    if(/[а-я]/.test(pattern)&&!words.every(w=>title.includes(w)||(words.length>1&&w===year)))continue;
     const score=title===pattern?0:title.startsWith(pattern+' ')?1:title.includes(pattern)?2:3;
     ranked.push({item,score});
   }
@@ -330,6 +346,14 @@ function refreshHome(){
   updating={id:++request,host:activeHost,source};
   tv.refreshHome(activeHost,updating.id);
 }
+function appendUnique(entries,items){
+  const seen=new Set(entries.map(x=>x.url));
+  for(const item of items){
+    if(seen.has(item.url))continue;
+    seen.add(item.url);
+    entries.push(item);
+  }
+}
 function result(data,id,hit=false,reason=''){
   if(combined?.lord===id)return collect('LordFilm',data);
   if(updating && id===updating.id){
@@ -350,8 +374,7 @@ function result(data,id,hit=false,reason=''){
       preparePoster(catalog.entries[focused.slotIndex],focused);
     if(screen!=='catalog'||!catalog||catalog.next!==url||!data||!data.entries.length)return;
     const count=catalog.entries.length;
-    const seen=new Set(catalog.entries.map(x=>x.url));
-    catalog.entries.push(...data.entries.filter(x=>!seen.has(x.url)));
+    appendUnique(catalog.entries,data.entries);
     catalog.next=count<catalog.entries.length && data.next!==url?data.next:'';
     const onMore=document.activeElement===panel.querySelector('.more');
     appendCards(count,onMore?count:-1);
@@ -410,15 +433,16 @@ function result(data,id,hit=false,reason=''){
     catalog={...catalog,fresh:null,freshNext:null,dashboard:task.label==='Главная'&&!task.query,label:task.query?'Поиск · '+task.query:task.label,entries:[]};
   }
   const count=catalog.entries.length;
-  const seen=new Set(catalog.entries.map(x=>x.url));
   const entries=task.query?matchesFor(task.query,data):data.entries;
-  catalog.entries.push(...entries.filter(x=>!seen.has(x.url)));
+  appendUnique(catalog.entries,entries);
   catalog.next=data.next!==task.url && catalog.entries.length>count?data.next:'';
   catalog.account=catalog.account||data.account;
   if(more && panel.querySelector('.grid')){screen='catalog';appendCards(count)}else showCatalog(count);
   if(saved)refreshHome();
 }
 function dashboard(index){
+  const anchor=catalog.entries[index];
+  const rail=catalog.rails?.[index];
   const fresh=catalog.fresh||catalog.entries;
   if(fresh.length>(light?6:12)||catalog.next||catalog.freshNext){
     const from=catalog;
@@ -435,6 +459,7 @@ function dashboard(index){
     ['Избранное',readLocal('favorites',[])]
   ].filter(row=>row[1].length);
   catalog={...catalog,fresh,freshNext:catalog.freshNext||catalog.next,next:'',entries:rows.flatMap(row=>row[1].slice(0,limit))};
+  catalog.rails=rows.flatMap(([label,items])=>items.slice(0,limit).map(()=>label));
   const grid=el('div','',panel,'grid');
   appendCards(0,-1);
   const cards=Array.from(grid.children);
@@ -445,6 +470,12 @@ function dashboard(index){
     for(const card of cards.splice(0,Math.min(items.length,limit)))line.appendChild(card);
   });
   const targets=grid.querySelectorAll('.poster');
+  if(rail&&anchor){
+    const same=x=>identity(x)===identity(anchor);
+    const exact=catalog.entries.findIndex((x,i)=>catalog.rails[i]===rail&&same(x));
+    const fallback=exact<0?catalog.entries.findIndex(same):exact;
+    index=fallback<0?Math.min(index,targets.length-1):fallback;
+  }
   focus(targets[index]||targets[0]||panel.querySelector('nav button'));
 }
 function showCatalog(index=0){
@@ -498,7 +529,7 @@ function toggleFavorite(item,n){
   const list=readLocal('favorites',[]);
   const rest=list.filter(x=>identity(x)!==identity(item)),add=rest.length===list.length;
   if(add)rest.unshift({...item,source:item.source??source});
-  putLocal('favorites',rest);
+  if(!persist('favorites',rest))return;
   tv.notice(add?'Добавлено в избранное':'Удалено из избранного');
   if(!n)return;
   if(catalog.dashboard)return showCatalog(n.slotIndex);
@@ -511,7 +542,7 @@ function progressFor(url,percent){
   const item=list.find(x=>x.url===url);
   if(!item||item.finished)return;
   if(item.percent===percent)return;
-  item.percent=percent;putLocal('recent',list);
+  item.percent=percent;persist('recent',list);
 }
 function chooseSource(url){
   if(!catalog)return;
@@ -529,7 +560,7 @@ function watched(url,episode='',finished=false){
   const recent=readLocal('recent',[]);
   const old=recent.find(x=>identity(x)===identity(item));
   const percent=finished?100:old?.episode===episode&&!old.finished?old.percent:0;
-  putLocal('recent',[{provider:labels[source],...item,source:item.source??source,episode,finished,percent},
+  persist('recent',[{provider:labels[source],...item,source:item.source??source,episode,finished,percent},
     ...recent.filter(x=>identity(x)!==identity(item))].slice(0,300));
   if(screen!=='catalog'||catalog.library||catalog.all||catalog.dashboard)return;
   if(finished){
@@ -602,6 +633,12 @@ function filters(){
   for(const genre of [...new Set(rows.flatMap(genres))].sort())select(genre,x=>genres(x).includes(genre));
   if(!rows.some(x=>yearOf(x)||ratingOf(x)||x.genre))el('p','Источник не указал год, жанр или рейтинг.');
 }
+function progressState(item,progress){
+  for(const candidate of [item,...(item.alternatives||[])]){
+    const state=progress.get(identity(candidate));
+    if(state?.finished||state?.percent)return state;
+  }
+}
 function appendCards(start,index=start){
   const nav=panel.querySelector('nav'), heading=panel.querySelector('h2'), grid=panel.querySelector('.grid');
   const more=panel.querySelector('.more');
@@ -639,7 +676,7 @@ function appendCards(start,index=start){
       if(!posters || n.slotIndex<(light?2:5))img.src=item.image;
     }else art.textContent=item.name[0];
     el('span',item.name,n,'title');
-    const state=progress.get(identity(item));
+    const state=progressState(item,progress);
     if(state?.finished||state?.percent){
       const bar=el('span','',art,'progress');
       bar.style.width=(state.finished?100:state.percent)+'%';
@@ -655,7 +692,10 @@ function appendCards(start,index=start){
   if(index>=0)focus(grid.children[index]||grid.lastElementChild||nav.firstChild);
 }
 let combined=null;
-function yearOf(x){return (x.info+' '+x.name).match(/\b(?:19|20)\d{2}\b/)?.[0]||''}
+function yearOf(x){
+  return String(x.year||x.info||'').match(/\b(?:19|20)\d{2}\b/)?.[0]
+    || x.name?.match(/\(((?:19|20)\d{2})\)\s*$/)?.[1]||'';
+}
 function mergeTitles(items){
   const map=new Map();
   for(const item of items){
@@ -686,13 +726,13 @@ function finishSearch(job){
   const names=['LordFilm','Lift'];
   const missing=names.filter(name=>!job.rows[name]);
   const entries=mergeTitles(names.flatMap(name=>job.rows[name]||[]));
-  catalog={all:true,label:'Поиск · '+job.query,entries,from:catalog,
+  catalog={all:true,originIndex:job.index,label:'Поиск · '+job.query,entries,from:catalog,
     status:missing.length?'Нет ответа от '+missing.join(', '):'LordFilm и Lift'};
   showCatalog();
 }
 function search(query,all=false){
   if(all&&screen==='catalog'){
-    const job=combined={query,lord:++request,lift:++request,rows:{}};
+    const job=combined={index:lastFocus?.slotIndex||0,query,lord:++request,lift:++request,rows:{}};
     page('finding');el('h1','Ищем «'+query+'»');focus(btn('Отмена',back));
     tv.liftCatalog(job.lift,'film',1,query);
     tv.find(activeHost&&activeHost!==liftHost?activeHost:mirrors[0].last||hosts[0][0],query,job.lord);
@@ -708,13 +748,13 @@ function back(){
     return showCatalog(detailIndex);
   }
   if(screen==='catalog'&&catalog?.filtered){catalog=catalog.from;return showCatalog()}
-  if(combined){combined=null;tv.stopFind();tv.closeSite();return showCatalog()}
-  if(screen==='catalog'&&catalog?.all){catalog=catalog.from;return showCatalog()}
+  if(combined){const index=combined.index;combined=null;tv.stopFind();tv.closeSite();return showCatalog(index)}
+  if(screen==='catalog'&&catalog?.all){const index=catalog.originIndex;catalog=catalog.from;return showCatalog(index)}
   if(screen==='liftLoading'||screen==='liftError'){
     tv.closeSite();
-    const from=liftPending?.from;liftPending=null;
-    if(!from)return home();
-    catalog=from;return showCatalog();
+    const index=restoreLiftOrigin();
+    if(!catalog)return home();
+    return showCatalog(index);
   }
   if(screen==='catalog'&&catalog?.library&&returnGrid){
     const r=returnGrid;returnGrid=null;catalog=r.catalog;activeHost=r.activeHost;previous=r.previous;return showCatalog(r.index);

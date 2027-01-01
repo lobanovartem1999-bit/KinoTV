@@ -21,6 +21,6 @@ public class LiftMirrorTest {
         }
         reject("<a id='site-link' href='http://wrong.example'>Перейти</a>");
         reject(button+"atob('AAAA')");
-        if(args.length>0)System.out.println(LiftMirror.discover(Files.readString(Path.of(args[0]))));
+        if(args.length>0)System.out.println(LiftMirror.discover(new String(Files.readAllBytes(Paths.get(args[0])),StandardCharsets.UTF_8)));
     }
 }

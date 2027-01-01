@@ -7,8 +7,8 @@ android {
         applicationId 'tv.kino.app'
         minSdk 26
         targetSdk 35
-        versionCode 25
-        versionName "0.18.1"
+        versionCode 26
+        versionName "0.18.2"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -42,3 +42,11 @@ dependencies {
     implementation 'androidx.room:room-runtime:2.6.1'
     annotationProcessor 'androidx.room:room-compiler:2.6.1'
 }
+
+android.sourceSets.test.java.srcDir("../tests")
+dependencies { testImplementation 'junit:junit:4.13.2' }
+tasks.register('testWeb', Exec) {
+    workingDir rootDir
+    commandLine(['node','--test'] + rootProject.fileTree('tests').matching { include '*.test.cjs' }.files.sort().collect { it.absolutePath })
+}
+tasks.named('check') { dependsOn 'testWeb' }

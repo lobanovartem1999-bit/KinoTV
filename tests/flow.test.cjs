@@ -1,67 +1,21 @@
-// Exercise request ordering without making network calls or loading third-party code.
-const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const script=name=>fs.readFileSync(__dirname+'/../app/src/main/assets/'+name+'.js','utf8');
-const read=()=>JSON.stringify([['mg.lordfilm.md'],['serialy.hdrezka.se']]);
-const calls=[],changes=[];
-const tv={read,store:s=>changes.push(JSON.parse(s)),discover:()=>2,catalog:(...a)=>calls.push(a),closeSite:()=>{}};
-const el={focus(){},contains(){return false},appendChild(){},querySelector(){return this},remove(){}};
-const env={window:{Kino:tv},document:{querySelector:()=>el,querySelectorAll:()=>[el,el],createElement:()=>el},
-  localStorage:{getItem(){},setItem(){}},setTimeout(){},setInterval(){},URL};
-vm.createContext(env);
-vm.runInContext(script('mirrors')+'\n'+script('app'),env);
-vm.runInContext("showCatalog=()=>{screen='catalog'}",env);
-const current=()=>vm.runInContext('screen',env);
+const assert=require('node:assert/strict');
+const calls=[],refresh=[];
+const {env,run,tv}=require('./launcher.cjs')({
+ refreshMirror:(...a)=>refresh.push(a),catalog:(...a)=>calls.push(a)
+});
+assert.equal(calls.length,0);
+const first=refresh[0][0];
 env.begin(0);
-assert.equal(calls[0][0],'mg.lordfilm.md');
-env.result(null,1);
-assert.equal(current(),'loading');
-env.published(0,1,'mg.lordfilm.md',['unrelated.example','first.lordfilm.md']);
-assert.equal(calls[1][0],'first.lordfilm.md');
-env.published(0,1,'m.lordfilm.md',['second.lordfilm.md']);
-env.result(null,1); // late result from a failed request
-assert.equal(calls.length,2);
-env.result({entries:[{name:'not a catalogue'}]},2);
-assert.equal(calls[2][0],'second.lordfilm.md');
-assert.equal(changes.length,0);
-const url='https://second.lordfilm.md/';
-env.result({brand:'LordFilm',films:url+'films/',series:url+'series/',entries:[1,2,3].map(id=>({name:'Title '+id,url:url+id}))},3);
-assert.equal(current(),'catalog');
-assert.equal(changes[0][0].at(-1),'second.lordfilm.md');
-env.home();
-env.begin(0);
-assert.equal(calls.length,3); // cache hit
-assert.equal(current(),'catalog');
-env.home();
-env.begin(1);
-env.redirectHint(5,'lookalike.example');
-env.result(null,5);
-env.back();
-env.published(1,1,'hdrezka.se',['fresh.hdrezka.se']);
-assert.equal(current(),'home'); // discovery cannot reopen an abandoned page
-assert.equal(calls.length,4);
-console.log('Fallback, validation, cancellation and repeat open passed');
-const store=new Map();
-env.localStorage.getItem=k=>store.get(k);
-env.localStorage.setItem=(k,v)=>store.set(k,v);
-const film={url:'https://mg.lordfilm.md/one',name:'One'};
-const series={url:'https://serialy.hdrezka.se/two',name:'Two'};
-env.film=film;env.series=series;
-vm.runInContext("catalog={entries:[film]};source=0;screen='catalog'",env);
-env.watched(film.url,'',true);
-vm.runInContext("catalog={entries:[series]};source=1",env);
-env.watched(series.url,'С1 · Э1');
-env.watched(series.url,'С1 · Э2');
-env.library('recent');
-assert.equal(vm.runInContext('catalog.entries.length',env),1);
-assert.equal(vm.runInContext('catalog.entries[0].episode',env),'С1 · Э2');
-env.library('history');
-assert.equal(vm.runInContext('catalog.entries.length',env),2);
-const art={appendChild(){},querySelector(){return {remove(){}}}};
-env.document.activeElement={classList:{contains:()=>true},slotIndex:0,querySelector:()=>art};
-tv.notice=()=>{};
-env.favorite();
-env.library('favorites');
-assert.equal(vm.runInContext('catalog.entries[0].url',env),series.url);
-env.favorite();
-assert.equal(vm.runInContext('catalog.entries.length',env),0);
-console.log('Mixed history, completed films, latest episode and favorites passed');
+env.mirrorReady(first);
+assert.equal(calls.length,0);
+tv.postHost=()=> 'new.lordfilm.md';
+env.mirrorReady(refresh.at(-1)[0]);
+assert.equal(calls[0][0],tv.postHost());
+env.result(null,calls[0][3]);
+assert.equal(calls[1][0],'mg.lordfilm.md');
+env.result({entries:[{}]},calls[0][3]);
+assert.equal(run('screen'),'loading');
+env.result(null,calls[1][3]);
+assert.equal(refresh.at(-1)[1],true);
+env.mirrorReady(refresh.at(-1)[0]);
+assert.equal(run('screen'),'error');

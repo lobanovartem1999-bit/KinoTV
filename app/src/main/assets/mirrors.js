@@ -20,7 +20,7 @@ function readLocal(key,fallback){
   try{return JSON.parse(localStorage.getItem(key)) || fallback}catch(e){return fallback}
 }
 function putLocal(key,value){
-  try{localStorage.setItem(key,JSON.stringify(value))}catch(e){}
+  try{localStorage.setItem(key,JSON.stringify(value));return true}catch(e){return false}
 }
 function mirrorState(i){
   const saved=readLocal('mirrors-'+i,{});

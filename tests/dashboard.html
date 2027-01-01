@@ -3,6 +3,7 @@
 <header><span id="domain"></span><button id="lift"></button><button id="library"></button><time></time><button id="settings"></button></header>
 <main id="panel"></main>
 <script>
+const db=new Map(),localStorage={getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)};
 window.onerror=(message,src,line)=>document.title='FAIL '+line+' '+message;
 const check=(condition,label)=>{if(!condition)throw Error(label)};
 let lord,lift,played;
@@ -26,7 +27,7 @@ filters();check(panel.textContent.includes('КП от 8'),'rating');back();
 key(23);key(23);check(played[2].endsWith('/7'),'backup');
 watched(movie.url,'',false);progressFor(movie.url,40);restore();back();back();
 check($('.progress').style.width==='40%','progress');
-library('history');key(23);check(panel.textContent.includes('Убрать из истории'),'history');
+check(document.activeElement.parentNode===document.querySelectorAll('.rail')[1],'same rail');library('history');key(23);check(panel.textContent.includes('Убрать из истории'),'history');
 back();back();search('Кино',true);back();result({entries:[movie]},lord);
 check(catalog.dashboard,'late callback');
 document.title='PASS';
