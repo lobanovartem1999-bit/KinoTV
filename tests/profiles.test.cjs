@@ -1,0 +1,27 @@
+const assert=require('node:assert/strict');
+const launch=require('./launcher.cjs');
+let id=0;
+const {run}=launch({profileId:()=>id});
+run(`
+const show={name:'Кино',url:'https://mg.lordfilm.md/serial',episode:'С1 · Э8'};
+result({entries:[show]},task.id);
+persist('recent',[show]);persist('favorites',[show]);persist('quick',true);
+`);
+id=1;
+assert.equal(run("readLocal('recent',[]).length"),0);
+assert.equal(run("readLocal('favorites',[]).length"),0);
+assert.equal(run("readLocal('quick',false)"),false);
+id=0;
+assert.equal(run("readLocal('recent',[])[0].episode"),'С1 · Э8');
+assert.equal(run("episodeResults({[show.url]:'С1 · Э7'});newEpisodes().length"),0);
+assert.equal(run("episodeResults({[show.url]:'С2 · Э1'});newEpisodes().length"),1);
+assert.equal(run("persist('recent',[{...show,episode:'С2 · Э1'}]);newEpisodes().length"),0);
+assert.equal(run(`const copy={recent:[show],favorites:[],quick:false,queries:['фильм'],layout:[]};
+restoreBackup(JSON.stringify(copy))`),true);
+assert.equal(run("restoreBackup(JSON.stringify({...copy,recent:[{...show,url:'file:///invalid'}]}))"),false);
+assert.equal(run("readLocal('recent',[])[0].episode"),'С1 · Э8');
+assert.equal(run("library('history');search('кино',true);catalog.entries.length"),1);
+const child=launch({profileId:()=>-1});
+assert.equal(child.run('catalog.library'),'children');
+assert.equal(child.run("search('Кино',true);combined"),null);
+assert.equal(child.run("restoreBackup('{}')"),false);

@@ -135,3 +135,6 @@ header{height:13vh}
   .rail .art{height:25vw}
   .round{min-width:44px}
 }
+#panel>button:not(.poster){margin:0 .6vw 1.3vh 0}
+#panel>h2:not(:first-child){margin-top:1.6vh}
+[hidden]{display:none!important}

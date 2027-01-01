@@ -1,5 +1,6 @@
 'use strict';
 const $=s=>document.querySelector(s), panel=$('#panel'), tv=window.Kino;
+const kids=tv?.profileId?.()===-1;
 const labels=['LordFilm'], defaults=[['mg.lordfilm.md']];
 const oldHosts=tv?JSON.parse(tv.read()):null;
 let hosts=[oldHosts?.[0]?.length?oldHosts[0]:defaults[0].slice()];
@@ -111,7 +112,7 @@ function preparePoster(item,n){
   // Restoring focus after Back must not fetch the movie that just closed.
   if(item.url===lastPlayed)return;
   lastPlayed='';
-  if(playing||light||!tv?.prime)return;
+  if(playing||light||combined||!tv?.prime)return;
   const now=Date.now(),fastScroll=now-movedAt<145;
   movedAt=now;
   primeTimer=setTimeout(()=>{
@@ -119,7 +120,7 @@ function preparePoster(item,n){
     if(playing || document.activeElement!==n || screen!=='catalog' || morePending || document.hidden)return;
     primedUrl=item.url;
     tv.prime(new URL(item.url).hostname,item.url,item.name);
-  },fastScroll?165:n.slotIndex===0?0:40);
+  },fastScroll?340:n.slotIndex===0?100:160);
 }
 function schedule(item,n){
   preparePoster(item,n);
@@ -136,13 +137,13 @@ function page(name){
   if(name!=='catalog')lastPlayed='';
   leaveGrid();
   if(posters){posters.disconnect();posters=null;}
-  screen=name;$('#library').hidden=name!=='catalog';
+  screen=name;$('#library').hidden=kids||name!=='catalog';
   $('#domain').textContent='';
 
   panel.hidden=name==='home'; panel.textContent=''; panel.scrollTop=0;
 }
 let returnGrid=null, exitAt=0;
-function home(){returnGrid=null;begin(0)}
+function home(){if(kids)return library('children');returnGrid=null;begin(0)}
 function identity(item){
   const u=new URL(item.url);
   return u.hostname===liftHost?item.url:u.pathname+u.search;
@@ -159,13 +160,24 @@ function forget(item){
   library(catalog.library);
 }
 function settings(){
+  if(kids)return tv.profiles();
   if(combined){combined=null;tv.stopFind();tv.closeSite()}
   if(liftPending){tv.closeSite();restoreLiftOrigin()}
   if(screen==='loading'){tv.closeSite();task=null;if(!catalog?.entries)catalog=null}
   page('settings');el('h1','Настройки');
+  el('h2','Экран и профили');
   focus(btn('Лёгкий режим · '+(light?'Вкл':'Выкл'),()=>{
     light=!light;tv.setLight(light);document.body.classList.toggle('light',light);settings();
   }));
+  if(tv?.profiles){
+    btn('Профиль · '+tv.profileName(),()=>tv.profiles());
+    btn('Детский режим',()=>tv.childMode());
+    btn('Ряды главной',layoutMenu);
+    el('h2','Данные профиля');
+    btn('Сохранить копию профиля',()=>tv.exportProfile(JSON.stringify(Object.fromEntries(
+      ['favorites','recent','quick','queries','layout'].map(k=>[k,readLocal(k,k==='quick'?false:[])])))));
+    btn('Восстановить профиль',()=>tv.importProfile());
+  }
   btn('Диагностика',diagnostics);
   el('h2','Аккаунт и адреса LordFilm');
   const pin=tv.postHost();
@@ -453,11 +465,14 @@ function dashboard(index){
     },panel.querySelector('nav'));
   }
   const limit=light?6:12;
+  const order=layoutOrder();
   const rows=[
     ['Продолжить',readLocal('recent',[]).filter(x=>!x.finished)],
+    ['Новые серии',newEpisodes()],
     ['Сейчас в каталоге',fresh],
     ['Избранное',readLocal('favorites',[])]
-  ].filter(row=>row[1].length);
+  ].filter(row=>row[1].length&&order.includes(row[0])).sort((a,b)=>order.indexOf(a[0])-order.indexOf(b[0]));
+  if(!rows.length)rows.push(['Сейчас в каталоге',fresh]);
   catalog={...catalog,fresh,freshNext:catalog.freshNext||catalog.next,next:'',entries:rows.flatMap(row=>row[1].slice(0,limit))};
   catalog.rails=rows.flatMap(([label,items])=>items.slice(0,limit).map(()=>label));
   const grid=el('div','',panel,'grid');
@@ -482,7 +497,14 @@ function showCatalog(index=0){
   page('catalog');watchPosters();
   const nav=el('nav');
   const tab=(label,url)=>btn(label,()=>load(label,url,'',false,catalog.label===label),nav,catalog.label===label?'active':'');
+  if(kids){
+    btn('Для детей',home,nav);
+    btn('Выйти с PIN',()=>tv.profiles(),nav);
+    el('h2','Для детей');el('div','',panel,'grid');appendCards(0,index);return;
+  }
   btn('Поиск',()=>tv.input(-2),nav);
+  if(tv?.voice)btn('Голос',()=>tv.voice(),nav);
+  if(readLocal('queries',[]).length)btn('Запросы',queries,nav);
   if(!catalog.dashboard&&!catalog.filtered&&!catalog.library&&catalog.entries.length)btn('Фильтры',filters,nav);
   if(catalog.filtered)btn('Сбросить',back,nav);
   else if(catalog.all){
@@ -491,7 +513,7 @@ function showCatalog(index=0){
   }else if(catalog.library){
     for(const [id,title] of Object.entries(shelves))
       btn(title,()=>library(id),nav,catalog.library===id?'active':'');
-    if(catalog.library==='history'&&catalog.entries.length)btn('Убрать последнюю запись',()=>forget(catalog.entries[0]),nav);
+    if(tv?.episodes)btn('Проверить серии',()=>checkEpisodes(true),nav);
   }else{
   if(catalog.lift){
     for(const [type,label] of [['home','Новинки'],['film','Фильмы'],['serial','Сериалы']])
@@ -502,7 +524,7 @@ function showCatalog(index=0){
   if(catalog.films)tab('Фильмы',catalog.films);
   if(catalog.series)tab('Сериалы',catalog.series);
 
-  el('small','Удерживайте OK для ★',nav);
+  if(!readLocal('favorites',[]).length)el('small','Удерживайте OK для ★',nav);
   }
   const recent=readLocal('recent',[]).filter(x=>!x.finished);
   if(recent.length&&!catalog.dashboard)btn('Продолжить',showRecent,nav,catalog.label==='Продолжить'?'recent active':'recent');
@@ -514,13 +536,15 @@ function showCatalog(index=0){
 }
 const shelves={recent:'Продолжить',favorites:'Избранное',history:'История'};
 function library(id,index=0){
+  if(kids)id='children';
   if(catalog?.entries&&!catalog.library)returnGrid={catalog,activeHost,previous,index:lastFocus?.slotIndex||0};
   previous=null;activeHost='';
-  const entries=readLocal(id==='favorites'?id:'recent',[]).filter(x=>id!=='recent'||!x.finished);
-  catalog={library:id,label:shelves[id],entries,next:''};
+  const entries=readLocal(['favorites','children'].includes(id)?id:'recent',[]).filter(x=>id!=='recent'||!x.finished);
+  catalog={library:id,label:shelves[id]||'Для детей',entries,next:''};
   showCatalog(index);
 }
 function favorite(){
+  if(kids)return;
   const n=document.activeElement;
   if(screen!=='catalog'||!n||!n.classList.contains('poster'))return;
   toggleFavorite(catalog.entries[n.slotIndex],n);
@@ -545,6 +569,7 @@ function progressFor(url,percent){
   item.percent=percent;persist('recent',list);
 }
 function chooseSource(url){
+  if(kids)return home();
   if(!catalog)return;
   const i=catalog.entries.findIndex(x=>x.url===url||x.alternatives?.some(y=>y.url===url));
   if(i<0)return;
@@ -606,6 +631,13 @@ function details(index){
     const b=btn('▶ '+(opts.length===1?'Смотреть':x.provider),()=>playItem(x),row);
     if(!i)focus(b);
   });
+  if(kids){btn('Назад',back,row);return}
+  const children=readLocal('children',[]);
+  const rest=children.filter(x=>x.url!==item.url);
+  const allow=rest.length===children.length;
+  if(tv?.profiles)btn(allow?'Разрешить детям':'Убрать у детей',()=>{
+    if(persist('children',allow?[{...item,alternatives:[]},...rest]:rest))details(index);
+  },row);
   const starred=readLocal('favorites',[]).some(x=>identity(x)===identity(item));
   btn(starred?'★ Убрать':'☆ В избранное',()=>{
     toggleFavorite(item);
@@ -626,6 +658,11 @@ function filters(){
     });
   };
   const rows=catalog.entries;
+  const seen=new Set(readLocal('recent',[]).filter(x=>x.finished).map(identity));
+  select('Скрыть просмотренные',x=>!seen.has(identity(x)));
+  for(const [name,value] of [['Сначала новые',yearOf],['По рейтингу',ratingOf]]){
+    btn(name,()=>{catalog={filtered:true,from:catalog,label:name,entries:rows.slice().sort((a,b)=>(+value(b)||0)-(+value(a)||0))};showCatalog()});
+  }
   if(rows.some(ratingOf))for(const limit of [7,8])select('КП от '+limit,x=>ratingOf(x)>=limit);
   for(const year of [...new Set(rows.map(yearOf).filter(Boolean))].sort().reverse())
     select(year,x=>yearOf(x)===year);
@@ -650,7 +687,7 @@ function appendCards(start,index=start){
   catalog.entries.slice(start).forEach((item,offset)=>{
     const n=btn('',()=>{
       if(playing)return;
-      if(readLocal('quick',false))return playItem(item);
+      if(!catalog.library&&readLocal('quick',false))return playItem(item);
       details(n.slotIndex);
     },frag,'poster');
     n.slotIndex=start+offset;
@@ -687,7 +724,7 @@ function appendCards(start,index=start){
       catalog.all?[provider,item.info].filter(Boolean).join(' · '):item.info,n,catalog.all?'source-tag':'');
   });
   grid.appendChild(frag);
-  if(!catalog.entries.length)el('p',catalog.library?'Пока пусто. Удерживайте OK на постере, чтобы добавить в избранное.':'Ничего не найдено. Попробуйте другое название.');
+  if(!catalog.entries.length)el('p',kids?'Взрослый может открыть карточку фильма и выбрать «Разрешить детям».':catalog.library?'Пока пусто. Удерживайте OK на постере, чтобы добавить в избранное.':'Ничего не найдено. Попробуйте другое название.');
   if(catalog.next)btn('Показать ещё',()=>catalog.lift?openLift(catalog.type,catalog.next,catalog.query):load('Ещё',catalog.next),panel,'more');
   if(index>=0)focus(grid.children[index]||grid.lastElementChild||nav.firstChild);
 }
@@ -718,7 +755,12 @@ function mergeTitles(items){
 function collect(provider,data){
   const job=combined;
   job.rows[provider]=data?.entries?matchesFor(job.query,data).map(x=>({...x,provider})):null;
-  if(Object.keys(job.rows).length===2)finishSearch(job);
+  if(Object.keys(job.rows).length===2)return finishSearch(job);
+  if(job.rows[provider]?.length){
+    job.preview=catalog={all:true,originIndex:job.index,label:'Поиск · '+job.query,entries:mergeTitles(job.rows[provider]),
+      from:job.from,status:provider+' · ищем ещё…'};
+    showCatalog();
+  }
 }
 function finishSearch(job){
   if(combined!==job)return;
@@ -726,13 +768,28 @@ function finishSearch(job){
   const names=['LordFilm','Lift'];
   const missing=names.filter(name=>!job.rows[name]);
   const entries=mergeTitles(names.flatMap(name=>job.rows[name]||[]));
-  catalog={all:true,originIndex:job.index,label:'Поиск · '+job.query,entries,from:catalog,
+  if(job.preview&&(catalog!==job.preview||screen!=='catalog'||playing)){
+    job.preview.status='Результаты первого источника';return;
+  }
+  const positions=new Map((job.preview?.entries||[]).map((x,i)=>[x.url,i]));
+  const rank=x=>Math.min(...[x,...x.alternatives].map(y=>positions.get(y.url)??entries.length));
+  entries.sort((a,b)=>rank(a)-rank(b));
+  catalog={all:true,originIndex:job.index,label:'Поиск · '+job.query,entries,from:job.from,
     status:missing.length?'Нет ответа от '+missing.join(', '):'LordFilm и Lift'};
-  showCatalog();
+  showCatalog(job.preview?lastFocus?.slotIndex||0:0);
 }
 function search(query,all=false){
+  if(kids)return;
+  query=query.trim().slice(0,100);
+  if(!query)return;
+  if(combined){combined=null;tv.stopFind();tv.closeSite()}
+  persist('queries',[query,...readLocal('queries',[]).filter(x=>x!==query)].slice(0,12));
+  if(catalog?.library){
+    const entries=readLocal(catalog.library==='favorites'?'favorites':'recent',[]).filter(x=>x.name.toLowerCase().includes(query.toLowerCase()));
+    catalog={filtered:true,from:catalog,label:query,entries};return showCatalog();
+  }
   if(all&&screen==='catalog'){
-    const job=combined={index:lastFocus?.slotIndex||0,query,lord:++request,lift:++request,rows:{}};
+    const job=combined={from:catalog,index:lastFocus?.slotIndex||0,query,lord:++request,lift:++request,rows:{}};
     page('finding');el('h1','Ищем «'+query+'»');focus(btn('Отмена',back));
     tv.liftCatalog(job.lift,'film',1,query);
     tv.find(activeHost&&activeHost!==liftHost?activeHost:mirrors[0].last||hosts[0][0],query,job.lord);
@@ -743,12 +800,14 @@ function search(query,all=false){
   load('Поиск',base(activeHost),query);
 }
 function back(){
+  if(kids&&screen==='catalog')return tv.exit();
+  if(screen==='layout')return settings();
   if(screen==='details'){
     if(catalog.library)return library(catalog.library,detailIndex);
     return showCatalog(detailIndex);
   }
   if(screen==='catalog'&&catalog?.filtered){catalog=catalog.from;return showCatalog()}
-  if(combined){const index=combined.index;combined=null;tv.stopFind();tv.closeSite();return showCatalog(index)}
+  if(combined){catalog=combined.from;const index=combined.index;combined=null;tv.stopFind();tv.closeSite();return showCatalog(index)}
   if(screen==='catalog'&&catalog?.all){const index=catalog.originIndex;catalog=catalog.from;return showCatalog(index)}
   if(screen==='liftLoading'||screen==='liftError'){
     tv.closeSite();
@@ -845,4 +904,93 @@ document.onkeydown=e=>{
   if(code){e.preventDefault();key(code)}
   if(e.key==='Escape')back();
 };
+
+function queries(){
+  page('queries');el('h1','Последние запросы');
+  for(const q of readLocal('queries',[]))btn(q,()=>{back();search(q,true)});
+  btn('Очистить',()=>{persist('queries',[]);back()});focus(panel.querySelector('button'));
+}
+const rowsAvailable=['Продолжить','Новые серии','Сейчас в каталоге','Избранное'];
+function layoutOrder(){
+  const order=readLocal('layout',[]);
+  return order.length?order:rowsAvailable;
+}
+function layoutMenu(){
+  page('layout');el('h1','Ряды главной');
+  const order=layoutOrder();
+  const saveOrder=a=>{persist('layout',a);layoutMenu()};
+  for(const name of [...order,...rowsAvailable.filter(n=>!order.includes(n))]){
+    const rest=order.filter(x=>x!==name);
+    const row=el('div','',panel,'row');
+    btn(name+' · '+(order.includes(name)?'Скрыть':'Показать'),()=>saveOrder(order.includes(name)?rest:[...order,name]),row);
+    btn('Наверх',()=>saveOrder([name,...rest]),row);
+  }
+  btn('Сбросить',()=>saveOrder([]));focus(panel.querySelector('button'));
+}
+function trackedShows(){
+  const watched=readLocal('recent',[]).filter(x=>x.episode);
+  const known=new Set(watched.map(identity));
+  return watched.concat(readLocal('favorites',[]).filter(x=>!known.has(identity(x))));
+}
+function episodeNumber(label){
+  const pair=/^С(\d+) · Э(\d+)$/.exec(label);
+  return pair?Number(pair[1])*100000+Number(pair[2]):-1;
+}
+function newEpisodes(){
+  const updates=readLocal('episodes',{});
+  return trackedShows().filter(x=>{
+    const row=updates[x.url];
+    return row&&episodeNumber(row.last)>episodeNumber(x.episode||row.first)&&episodeNumber(x.episode||row.first)>=0;
+  }).map(x=>({...x,info:'Доступна '+updates[x.url].last}));
+}
+function checkEpisodes(force=false){
+  if(!tv?.episodes||kids)return;
+  const rows=trackedShows().slice(0,12);
+  if(!rows.length){if(force)tv.notice('Нет сериалов в истории или избранном');return}
+  tv.episodes(JSON.stringify(rows.map(x=>x.url)),force);
+}
+function episodeResults(data,force){
+  const updates=readLocal('episodes',{});
+  for(const [url,last] of Object.entries(data))updates[url]={first:updates[url]?.first||last,last};
+  persist('episodes',updates);
+  if(force)tv.notice('Проверено сериалов · '+Object.keys(data).length+'   Новые серии · '+newEpisodes().length);
+  if(!playing&&screen==='catalog'&&catalog.dashboard)showCatalog(lastFocus?.slotIndex||0);
+}
+if(kids){
+  $('#lift').hidden=true;$('#lift').onclick=null;
+  $('#settings').onclick=()=>tv.profiles();
+}
 home();
+if(tv?.episodes&&!kids){
+  const refresh=()=>{if(!playing&&!document.hidden)checkEpisodes()};
+  setTimeout(refresh,15000);setInterval(refresh,6*3600000);
+}
+function restoreBackup(raw){
+  if(kids)return false;
+  const before=new Map();
+  try{
+    const data=JSON.parse(raw);
+    const safe=item=>{
+      if(!item||typeof item.name!=='string'||!item.name.trim()||typeof item.url!=='string')return false;
+      const u=new URL(item.url);
+      return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&
+        (u.hostname===liftHost||belongs(0,u.hostname)||hosts[0].includes(u.hostname)||u.hostname===mirrors[0].last||u.hostname===tv?.postHost?.());
+    };
+    for(const key of ['recent','favorites']){
+      if(!Array.isArray(data[key])||!data[key].every(x=>safe(x)&&(!x.alternatives||
+        Array.isArray(x.alternatives)&&x.alternatives.every(safe))))return false;
+    }
+    if(!Array.isArray(data.queries)||!data.queries.every(x=>typeof x==='string')||
+       !Array.isArray(data.layout)||!data.layout.every(x=>rowsAvailable.includes(x))||
+       typeof data.quick!=='boolean')return false;
+    for(const k of ['recent','favorites','quick','queries','layout','episodes']){
+      const key=storageKey(k);
+      before.set(key,localStorage.getItem(key));
+      localStorage.setItem(key,JSON.stringify(k==='episodes'?{}:data[k]));
+    }
+    return true;
+  }catch(e){
+    for(const [k,v] of before)try{if(v==null)localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(ignore){}
+    return false;
+  }
+}

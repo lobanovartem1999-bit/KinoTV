@@ -90,6 +90,7 @@ public final class MainActivity extends Activity {
     private final Handler timer = new Handler(Looper.getMainLooper());
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        people=new Profiles(this);
         fast=new FastCatalog(this,disk);
         engine=new PlaybackEngine(this);
         prefs = getSharedPreferences("sources", MODE_PRIVATE);
@@ -190,6 +191,45 @@ public final class MainActivity extends Activity {
         }
         @JavascriptInterface public void login(String host){
             runOnUiThread(()->{if(validHost(host))loginDialog(host,null);});
+        }
+        @JavascriptInterface public int profileId(){return people.id;}
+        @JavascriptInterface public String profileName(){return people.name(people.id);}
+        @JavascriptInterface public void profiles(){runOnUiThread(people::menu);}
+        @JavascriptInterface public void childMode(){runOnUiThread(people::child);}
+        @JavascriptInterface public void voice(){
+            if(people.id<0)return;
+            runOnUiThread(()->{
+                try{startActivityForResult(new android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,"free_form")
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"ru-RU"),231);}
+                catch(android.content.ActivityNotFoundException e){toast("Распознавание речи недоступно");prompt(-2);}
+            });
+        }
+        @JavascriptInterface public void exportProfile(String data){runOnUiThread(()->fileDialog(data));}
+        @JavascriptInterface public void importProfile(){runOnUiThread(()->fileDialog(null));}
+        @JavascriptInterface public void episodes(String urls,boolean force){
+            if(people.id<0)return;
+            String stamp="checked"+people.id;
+            if(!force&&(network.isActiveNetworkMetered()||System.currentTimeMillis()-prefs.getLong(stamp,0)<21600000))return;
+            if(!checking.compareAndSet(false,true))return;
+            resolver.execute(()->{
+                JSONObject results=new JSONObject();
+                try{
+                    JSONArray rows=new JSONArray(urls);
+                    for(int i=0;i<Math.min(rows.length(),12)&&!Thread.currentThread().isInterrupted();i++){
+                        String url=rows.getString(i),host=Uri.parse(url).getHost();
+                        if(!url.startsWith("https://")||host==null)continue;
+                        Transport.Job request=new Transport.Job();
+                        Playlist p=Lift.HOST.equals(host)?Lift.prepare(url,request):
+                          MirrorDiscovery.lordHost(host)?fast.prepare(url,request):null;
+                        if(p==null||p.items.isEmpty())continue;
+                        Playlist.Item last=p.items.get(p.items.size()-1);
+                        if(!last.episode.isEmpty())results.put(url,"С"+last.season+" · Э"+last.episode);
+                    }
+                    if(results.length()>0)prefs.edit().putLong(stamp,System.currentTimeMillis()).apply();
+                }catch(Exception ignored){}finally{checking.set(false);}
+                runOnUiThread(()->send("episodeResults("+results+","+force+")"));
+            });
         }
         @JavascriptInterface public void notice(String t){runOnUiThread(()->toast(t));}
         @JavascriptInterface public boolean canWarm(){
@@ -363,13 +403,13 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Отмена",null)
                 .setPositiveButton("Очистить",(d,id)->{
                     stopWarmup();stopSearches();stopRefresh();cancelLoad();clearStreams();engine.trim();disk.execute(fast::clear);
-                    getSharedPreferences("history",0).edit().clear().apply();
+                    getSharedPreferences(Profiles.history(MainActivity.this),0).edit().clear().apply();
                     WebStorage.getInstance().deleteAllData();
                     ui.clearCache(true);
                     CookieManager.getInstance().removeAllCookies(done->{
                         CookieManager.getInstance().flush();
                         toast("Данные сайтов удалены");
-                        send("clearCatalogs();localStorage.removeItem('recent');localStorage.removeItem('favorites');save();home()");
+                        send("clearCatalogs();putLocal('recent',[]);putLocal('favorites',[]);save();home()");
                     });
                 }).show());
         }
@@ -468,6 +508,97 @@ public final class MainActivity extends Activity {
         ui.clearCache(true);
         send("clearCatalogs()");
     }
+    private Profiles people;
+    private final java.util.concurrent.atomic.AtomicBoolean checking=new java.util.concurrent.atomic.AtomicBoolean();
+    private String pendingBackup;
+    private void fileDialog(String data){
+        if(people.id<0)return;
+        new AlertDialog.Builder(this).setTitle(data==null?"Откуда восстановить?":"Где сохранить?")
+            .setItems(new String[]{"В памяти приложения","В файле JSON"},(d,i)->{
+                if(i==0)localCopy(data);else selectFile(data);
+            }).show();
+    }
+    private void selectFile(String data){
+        pendingBackup=data;
+        android.content.Intent it=new android.content.Intent(data==null?android.content.Intent.ACTION_OPEN_DOCUMENT:android.content.Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("application/json");
+        if(data!=null)it.putExtra(android.content.Intent.EXTRA_TITLE,"KinoTV-"+people.id+".json");
+        try{startActivityForResult(it,data==null?233:232);}
+        catch(android.content.ActivityNotFoundException e){
+            pendingBackup=null;toast("Системный выбор файлов недоступен");
+        }
+    }
+    private void localCopy(String data){
+            if(data==null){transfer(233,null,null);return;}
+            new AlertDialog.Builder(this).setTitle("Сохранить копию на телевизоре?")
+                .setMessage("Копия заменит предыдущую копию профиля и удалится вместе с приложением.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Сохранить",(d,k)->transfer(232,null,data)).show();
+    }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent intent){
+        super.onActivityResult(request,result,intent);
+        if(result!=RESULT_OK||intent==null||people.id<0)return;
+        if(request==231){
+            ArrayList<String> words=intent.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+            if(words!=null&&!words.isEmpty())send("search("+JSONObject.quote(words.get(0))+",true)");
+            return;
+        }
+        if((request!=232&&request!=233)||intent.getData()==null)return;
+        Uri uri=intent.getData();
+        if(!"content".equals(uri.getScheme()))return;
+        String snapshot=pendingBackup;pendingBackup=null;
+        transfer(request,uri,snapshot);
+    }
+    private void transfer(int request,Uri uri,String snapshot){
+        android.util.AtomicFile local=new android.util.AtomicFile(new File(getFilesDir(),"profile-"+people.id+".json"));
+        SharedPreferences history=getSharedPreferences(Profiles.history(this),0);
+        disk.execute(()->{
+            try{
+                if(request==232){
+                    JSONObject root=new JSONObject(snapshot).put("version",1).put("player",new JSONObject(history.getAll()));
+                    byte[] bytes=root.toString().getBytes(StandardCharsets.UTF_8);
+                    if(bytes.length>4194304)throw new IOException();
+                    if(uri==null){
+                        FileOutputStream out=local.startWrite();
+                        try{out.write(bytes);local.finishWrite(out);}
+                        catch(IOException e){local.failWrite(out);throw e;}
+                    }else try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){out.write(bytes);}
+                    runOnUiThread(()->toast("Копия сохранена"));
+                }else{
+                    ByteArrayOutputStream buf=new ByteArrayOutputStream();
+                    try(InputStream in=uri==null?local.openRead():getContentResolver().openInputStream(uri)){
+                        byte[] bytes=new byte[8192];int n;
+                        while((n=in.read(bytes))!=-1){if(buf.size()+n>4194304)throw new IOException();buf.write(bytes,0,n);}
+                    }
+                    JSONObject root=new JSONObject(buf.toString("UTF-8"));
+                    if(root.getInt("version")!=1)throw new IOException();
+                    JSONObject player=root.getJSONObject("player");
+                    root.remove("player");
+                    runOnUiThread(()->{
+                        if(isDestroyed())return;
+                        new AlertDialog.Builder(this).setTitle("Заменить библиотеку и настройки профиля?")
+                            .setMessage("Используйте только собственные копии КиноТВ.")
+                            .setNegativeButton("Отмена",null).setPositiveButton("Восстановить",(d,k)->
+                                ui.evaluateJavascript("restoreBackup("+JSONObject.quote(root.toString())+")",ok->{
+                                    if(!"true".equals(ok)){toast("Некорректная копия или мало места");return;}
+                                    SharedPreferences.Editor edit=history.edit().clear();
+                                    for(Iterator<String> it=player.keys();it.hasNext();){
+                                        String key=it.next();Object v=player.opt(key);
+                                        if(key.equals("speed")){double speed=player.optDouble(key,1);edit.putFloat(key,speed>=0.5&&speed<=2?(float)speed:1);}
+                                        else if(key.equals("countdown")||key.startsWith("intro:")||key.equals("size")||key.equals("scale")||key.equals("seek")||key.equals("color")){
+                                            int x=player.optInt(key,0);
+                                            if(key.equals("size")&&(x<0||x>2)||key.equals("scale")&&(x<0||x>4))continue;
+                                            edit.putInt(key,x);
+                                        }else if(key.startsWith("done:"))edit.putBoolean(key,player.optBoolean(key));
+                                        else if(v instanceof String)edit.putString(key,(String)v);
+                                        else if(v instanceof Number)edit.putLong(key,player.optLong(key));
+                                    }
+                                    edit.apply();recreate();
+                                })).show();
+                    });
+                }
+            }catch(Exception e){runOnUiThread(()->toast("Не удалось прочитать или записать копию"));}
+        });
+    }
     private void prompt(int source){
         boolean search=source<0;
         EditText edit=new EditText(this);
@@ -520,7 +651,7 @@ public final class MainActivity extends Activity {
         // Reuse the original preference key after a mirror change.
         if(!Lift.HOST.equals(host)&&path!=null&&path.length()>1){
             String alias="resume-path:"+path;
-            android.content.SharedPreferences history=getSharedPreferences("history",0);
+            android.content.SharedPreferences history=getSharedPreferences(Profiles.history(this),0);
             key=history.getString(alias,key);
             if(!history.contains(alias))history.edit().putString(alias,key).apply();
         }

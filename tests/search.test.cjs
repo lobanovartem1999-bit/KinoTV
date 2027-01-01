@@ -8,7 +8,7 @@ for(const liftFirst of [true,false]){
  const lift=()=>env.liftResult(job.lift,{entries:[{...a,url:'https://liftapp.ink/info/1'}]});
  const lord=()=>env.result({entries:[a,{...a,name:'Чужой'}]},job.lord);
  (liftFirst?lift:lord)();
- assert.equal(run('screen'),'finding');
+ assert.equal(run('screen'),'catalog');assert.equal(run('catalog.entries.length'),1);
  (liftFirst?lord:lift)();
  assert.equal(run('catalog.entries.length'),1);
  assert.equal(run('catalog.entries[0].alternatives[0].provider'),'Lift');

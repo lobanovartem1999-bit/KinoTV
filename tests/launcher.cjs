@@ -9,7 +9,6 @@ module.exports=function launch(overrides={}){
  localStorage:{getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)},URL,notes,setInterval(){},setTimeout:(fn,ms)=>timers.push({fn,ms}),timers});
  Object.assign(tv,overrides);
  const run=code=>vm.runInContext(code,env);
- run(src);
- run("showCatalog=()=>{page('catalog')}");
+ run(src.replace('\nhome();',"\nshowCatalog=()=>{page('catalog')};home();"));
  return {run,env,tv,timers};
 };

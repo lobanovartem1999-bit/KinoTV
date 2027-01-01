@@ -76,6 +76,10 @@ final class Cinema extends FrameLayout implements Player.Listener {
     private final java.util.function.BiConsumer<String,Boolean> started;
     private Runnable firstFrame;
     private boolean alternate,cancelNext;
+    private boolean stopAfterEpisode;
+    private int unattended;
+    private int countdown(){return history.getInt("countdown",10);}
+    private boolean autoNext(){return !cancelNext&&!stopAfterEpisode&&countdown()>0&&unattended<2;}
     private long sleepAt;
     private final Runnable sleep=()->{sleepAt=0;pause();setKeepScreenOn(false);};
     @Override public void onRenderedFirstFrame(){
@@ -126,11 +130,13 @@ final class Cinema extends FrameLayout implements Player.Listener {
                 long at=player.getCurrentPosition();
                 long target=current.introStart>=0 && at>=current.introStart && at<current.introEnd && current.introEnd<end
                     ?current.introEnd:current.creditsStart>0 && at>=current.creditsStart && at<end-1000?end:-1;
+                long intro=history.getInt("intro:"+key,0)*1000L;
+                if(!current.episode.isEmpty()&&at<intro&&intro<end)target=intro;
                 if(target!=skipTo){
                     skipTo=target;
                     if(target>0)showBar();else if(bar.getVisibility()==VISIBLE)render();
                 }
-                if(!cancelNext && index+1<list.items.size() && left>0 && left<=10000){
+                if(autoNext() && index+1<list.items.size() && left>0 && left<=countdown()*1000L){
                     message.setText("Следующая серия через "+((left+999)/1000)+" с   ·   Назад — отменить");
                     message.setVisibility(VISIBLE);
                 }else if(message.getVisibility()==VISIBLE)message.setVisibility(GONE);
@@ -140,7 +146,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
         }
     };
     private void queueNext(boolean selectedByUser){
-        if(closed||failed||queued||cancelNext||suspended||!ready||player==null||!buffered()||
+        if(closed||failed||queued||!autoNext()||suspended||!ready||player==null||!buffered()||
                 tier==DeviceTier.LIGHT || index+1>=list.items.size() ||
                 history.getLong(episodeId(index+1),0)!=0)return;
         long end=player.getDuration(),buffered=player.getBufferedPosition();
@@ -175,7 +181,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
         firstFrame=frame;this.started=started;ctx=a;title=name;key=id;this.retry=retry;this.exit=exit;
         this.alternatives=alternatives;
         this.engine=engine;this.tier=tier;
-        history=a.getSharedPreferences("history",0);
+        history=a.getSharedPreferences(Profiles.history(a),0);
         setBackgroundColor(Color.BLACK);
         screen=new PlayerView(a);screen.setUseController(false);
         screen.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS);
@@ -240,6 +246,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
         active=true;abandon=null;
         setKeepScreenOn(true);
         if(player!=null){
+            history.edit().remove("done:"+episodeId(index)).apply();
             buffer.stage(false);
             screen.setPlayer(player);
             player.setAudioAttributes(AudioAttributes.DEFAULT,true);
@@ -281,6 +288,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
     private void save(){
         if(!active||player==null||!ready||failed)return;
         lastSave=SystemClock.elapsedRealtime();
+        if(history.getBoolean("done:"+episodeId(index),false))return;
         long pos=player.getCurrentPosition(),dur=player.getDuration();
         if(dur>0)progress.update((int)Math.min(100,Math.max(pos>5000?1:0,100*pos/dur)));
         history.edit().putString(key,episodeId(index)).putLong(episodeId(index),
@@ -289,6 +297,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
     private void selectEpisode(int i){
         h.removeCallbacks(previewNext);
         h.removeCallbacks(reconnect);retries=0;queued=false;alternate=false;cancelNext=false;
+        if(active)history.edit().remove("done:"+episodeId(i)).apply();
         skipTo=-1;index=i;ready=false;selected=0;menu=false;
         Playlist.Item it=list.items.get(i);
         label.setText(title+(it.episode.isEmpty()?"":"   ·   Сезон "+it.season+"   ·   Серия "+it.episode));
@@ -314,7 +323,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
     }
     @Override public void onMediaItemTransition(MediaItem item,int reason){
         if(!active||reason!=Player.MEDIA_ITEM_TRANSITION_REASON_AUTO||!queued||closed)return;
-        completeEpisode();
+        completeEpisode();unattended++;
         if(popup!=null)popup.dismiss();
         selectEpisode(index+1);
         if(player.getPlaybackState()==Player.STATE_READY){ready=true;report(false);save();}
@@ -423,9 +432,9 @@ final class Cinema extends FrameLayout implements Player.Listener {
         });
     }
     private void options(){
-        String timer=sleepAt>0?" · "+Math.max(1,(sleepAt-SystemClock.elapsedRealtime()+59999)/60000)+" мин":"";
+        String timer=stopAfterEpisode?" · до конца серии":sleepAt>0?" · "+Math.max(1,(sleepAt-SystemClock.elapsedRealtime()+59999)/60000)+" мин":"";
         choose("Параметры",Arrays.asList("Скорость","Перемотка","Масштаб","Таймер сна"+timer,"Субтитры","Размер субтитров","Цвет субтитров",
-            history.getBoolean("done:"+episodeId(index),false)?"Снять отметку просмотра":"Отметить просмотренным","Источники"),-1,k->{
+            history.getBoolean("done:"+episodeId(index),false)?"Снять отметку просмотра":"Отметить просмотренным","Источники","Автопереход","Смотреть с начала","Длина заставки"),-1,k->{
             switch(k){
                 case 0 -> {
                     List<Float> speeds=Arrays.asList(.5f,.75f,1f,1.25f,1.5f,1.75f,2f);
@@ -440,8 +449,10 @@ final class Cinema extends FrameLayout implements Player.Listener {
                 case 2 -> choose("Масштаб",Arrays.asList("По размеру","Приблизить","Растянуть"),
                     Arrays.asList(0,4,3).indexOf(screen.getResizeMode()),i->{
                         int m=new int[]{0,4,3}[i];screen.setResizeMode(m);history.edit().putInt("scale",m).apply();});
-                case 3 -> choose("Таймер сна",Arrays.asList("Выкл","15 минут","30 минут","45 минут","60 минут","90 минут"),sleepAt==0?0:-1,i->{
+                case 3 -> choose("Таймер сна",Arrays.asList("Выкл","15 минут","30 минут","45 минут","60 минут","90 минут","До конца серии / фильма"),stopAfterEpisode?6:sleepAt==0?0:-1,i->{
                     h.removeCallbacks(sleep);
+                    sleepAt=0;stopAfterEpisode=i==6;
+                    if(stopAfterEpisode){cancelPrefetch();return;}
                     long ms=new int[]{0,15,30,45,60,90}[i]*60000L;
                     sleepAt=i==0?0:SystemClock.elapsedRealtime()+ms;
                     if(i>0)h.postDelayed(sleep,ms);
@@ -452,10 +463,24 @@ final class Cinema extends FrameLayout implements Player.Listener {
                 case 6 -> choose("Цвет",Arrays.asList("Белый","Жёлтый"),history.getInt("color",Color.WHITE)==Color.WHITE?0:1,i->{
                     history.edit().putInt("color",i==0?Color.WHITE:Color.YELLOW).apply();applySubtitles();});
                 case 8 -> sourceMenu.run();
+                case 9 -> choose("Автопереход после серии",Arrays.asList("Выкл","За 5 секунд","За 10 секунд","За 20 секунд"),
+                    Arrays.asList(0,5,10,20).indexOf(countdown()),i->{
+                        history.edit().putInt("countdown",new int[]{0,5,10,20}[i]).apply();
+                        cancelNext=false;if(i==0)cancelPrefetch();
+                    });
+                case 10 -> {
+                    history.edit().remove("done:"+episodeId(index)).putLong(episodeId(index),0).apply();
+                    player.seekTo(0);report(false);player.play();menu=false;showBar();
+                }
+                case 11 -> choose("Заставка с начала серии",Arrays.asList("По данным источника","30 секунд","60 секунд","90 секунд","120 секунд"),
+                    Arrays.asList(0,30,60,90,120).indexOf(history.getInt("intro:"+key,0)),
+                    i->history.edit().putInt("intro:"+key,new int[]{0,30,60,90,120}[i]).apply());
                 case 7 -> {
                     String mark="done:"+episodeId(index);
                     boolean done=!history.getBoolean(mark,false);
-                    history.edit().putBoolean(mark,done).apply();report(done&&index+1==list.items.size());
+                    SharedPreferences.Editor marks=history.edit().putBoolean(mark,done);
+                    if(done)marks.putLong(episodeId(index),0);
+                    marks.apply();report(done&&index+1==list.items.size());
                 }
             }
         });
@@ -585,14 +610,14 @@ final class Cinema extends FrameLayout implements Player.Listener {
         if(state==Player.STATE_READY&&!ready){ready=true;report(false);save();}
         if(state==Player.STATE_ENDED){
             completeEpisode();
-            if(!cancelNext && index+1<list.items.size())play(index+1);
+            if(autoNext() && index+1<list.items.size()){unattended++;play(index+1);}
             else {player.pause();showBar();}
         }
     }
     @Override public void onIsPlayingChanged(boolean playing){if(active&&!closed&&!failed){setKeepScreenOn(playing);showBar();}}
     boolean back(){
-        if(!failed && player!=null && !cancelNext && index+1<list.items.size() &&
-           player.getDuration()>0 && player.getDuration()-player.getCurrentPosition()<=10000){
+        if(!failed && player!=null && autoNext() && index+1<list.items.size() &&
+           player.getDuration()>0 && player.getDuration()-player.getCurrentPosition()<=countdown()*1000L){
             cancelNext=true;message.setVisibility(GONE);
             cancelPrefetch();
             Toast.makeText(ctx,"Автопереход отменён",Toast.LENGTH_SHORT).show();return true;
@@ -601,6 +626,7 @@ final class Cinema extends FrameLayout implements Player.Listener {
         return false;
     }
     void key(int k,int repeat){
+        unattended=0;
         if(player==null&&!failed)return;
         if(k==21||k==22){
             int dir=k==21?-1:1;

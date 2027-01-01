@@ -16,11 +16,15 @@ function verified(i,host,data) {
   return brand.test(data.brand) && local(data.films) && local(data.series)
     && data.entries.filter(x=>x.name && local(x.url)).length>=3;
 }
+function storageKey(key){
+  const id=window.Kino?.profileId?.()||0;
+  return id&&['recent','favorites','quick','queries','episodes','layout'].includes(key)?'p'+id+':'+key:key;
+}
 function readLocal(key,fallback){
-  try{return JSON.parse(localStorage.getItem(key)) || fallback}catch(e){return fallback}
+  try{return JSON.parse(localStorage.getItem(storageKey(key))) || fallback}catch(e){return fallback}
 }
 function putLocal(key,value){
-  try{localStorage.setItem(key,JSON.stringify(value));return true}catch(e){return false}
+  try{localStorage.setItem(storageKey(key),JSON.stringify(value));return true}catch(e){return false}
 }
 function mirrorState(i){
   const saved=readLocal('mirrors-'+i,{});

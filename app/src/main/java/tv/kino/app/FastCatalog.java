@@ -127,7 +127,7 @@ final class FastCatalog {
     }
     private Document document(String url,Transport.Job job)throws IOException{
         String host=Uri.parse(url).getHost();
-        if(!CatalogHtml.supported(host) || dynamic.getOrDefault(host,0L)>System.currentTimeMillis())return null;
+        if(!(CatalogHtml.supported(host)||liveCatalogues.contains(host)&&MirrorDiscovery.lordHost(host)) || dynamic.getOrDefault(host,0L)>System.currentTimeMillis())return null;
         byte[] source=request(url,null,job,null);
         if(source==null){dynamic.put(host,System.currentTimeMillis()+90000);return null;}
         return Jsoup.parse(new String(source,CatalogHtml.charset(host)),url);
@@ -202,7 +202,8 @@ final class FastCatalog {
         boolean image=posterOrigin!=null;
         if(image){
             if(!posterOrigin.equals("https://"+uri.getEncodedAuthority()+"/"))return null;
-        }else if(!CatalogHtml.supported(uri.getEncodedAuthority()))return null;
+        }else if(!CatalogHtml.supported(uri.getEncodedAuthority())&&
+            !(liveCatalogues.contains(uri.getEncodedAuthority())&&MirrorDiscovery.lordHost(uri.getEncodedAuthority())))return null;
         for(int pass=0;pass<2;pass++){
             Request.Builder request=new Request.Builder().url(url);
             if(image)request.header("Referer",posterOrigin).header("User-Agent",browserAgent)
